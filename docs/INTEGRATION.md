@@ -14,20 +14,13 @@ For AI-assisted page detection with a custom configuration, pass `ScanConfig(det
 
 ## Camera permissions
 
-This section applies to source builds with CameraX 1.7.0. The published Scanner SDK 1.1.0 uses CameraX 1.4.2.
+These defaults apply to the source build. The published Scanner SDK 1.1.0 uses earlier dependencies.
 
-CameraX 1.7.0 brings Media3 through its video library. An app that includes the scanner camera or Compose flow gets `android.permission.ACCESS_NETWORK_STATE` in its merged manifest by default. This permission lets code read connection state. It does not grant internet access. Still capture, crop, export and offline OCR work without it.
+The scanner adds no `INTERNET` or `ACCESS_NETWORK_STATE` permission. No manifest override is necessary. Your app keeps the permissions it declares for other features.
 
-If your app and its other libraries do not need connection state, add the following to the **app** manifest. The scanner sample uses this configuration. Leave the permission in place if another part of the app needs it.
+The scanner uses CameraX 1.7.0 for still images. It excludes the video recording dependency that brings in Media3. If your app records video, declare its video dependencies directly and check the merged app manifest.
 
-```xml
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"
-        tools:node="remove" />
-    <!-- Existing app declarations -->
-</manifest>
-```
+Gradle module metadata pins ONNX Runtime Android to 1.28.0. This Android build has no telemetry initializer. If another library requires a newer runtime, Gradle can report a version conflict. Check the resolved dependencies before you override the version. A different runtime can add network permissions and start telemetry when the app opens.
 
 ## OpenCloud-shaped adapter
 

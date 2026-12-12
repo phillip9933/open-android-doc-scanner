@@ -11,7 +11,7 @@ import re
 import subprocess
 import zipfile
 
-from audit_release import apk_permissions
+from audit_release import NETWORK_PERMISSIONS, ORT_INITIALIZER, apk_permissions, manifest_names
 
 root = Path(__file__).resolve().parents[1]
 version = re.search(r'allprojects\s*\{[^}]*version\s*=\s*"([^"]+)"', (root/'build.gradle.kts').read_text()).group(1)
@@ -19,6 +19,15 @@ archive = root/'release'/f'open-android-doc-scanner-{version}-sdk-maven.zip'
 work = root/'build/ocr-consumer'
 work.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(archive) as z:
+    # The SDK must fail resolution if a host requires a telemetry-enabled runtime.
+    metadata = next(name for name in z.namelist()
+                    if '/scanner-processing-opencv/' in name and name.endswith('.module'))
+    variants = json.loads(z.read(metadata))['variants']
+    runtime = [dep for variant in variants for dep in variant.get('dependencies', [])
+               if dep['group'] == 'com.microsoft.onnxruntime' and dep['module'] == 'onnxruntime-android']
+    model = root/'scanner-processing-opencv/src/main/assets/docquad/model-manifest.json'
+    pinned = json.loads(model.read_text())['runtime']['dependency'].split(':')[-1]
+    assert runtime and all(dep['version'].get('strictly') == pinned for dep in runtime), runtime
     for name in z.namelist():
         if not (work/name).resolve().is_relative_to(work.resolve()):
             raise ValueError('Unsafe archive member')
@@ -26,7 +35,7 @@ with zipfile.ZipFile(archive) as z:
 (work/'settings.gradle.kts').write_text('''pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositories { maven { url=uri("maven") }; google(); mavenCentral() } }
 rootProject.name="independent-scanner-consumers"
-include(":plain", ":ocr")
+include(":plain", ":ocr", ":online")
 ''')
 (work/'build.gradle.kts').write_text('''plugins {
  id("com.android.application") version "8.13.2" apply false
@@ -36,17 +45,16 @@ include(":plain", ":ocr")
 (work/'gradle.properties').write_text('android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n')
 if (root/'local.properties').exists():
     (work/'local.properties').write_bytes((root/'local.properties').read_bytes())
-for flavor in ('plain','ocr'):
+for flavor in ('plain', 'ocr', 'online'):
     module=work/flavor
     source=module/'src/main/java/example'
     source.mkdir(parents=True,exist_ok=True)
-    # Exercise both a default host and the documented host permission opt-out.
-    opt_out = ('<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />'
-               if flavor == 'ocr' else '')
+    # Only the online host declares its own network permissions.
+    requested = sorted(NETWORK_PERMISSIONS) if flavor == 'online' else []
+    declarations = ''.join(f'<uses-permission android:name="{name}" />' for name in requested)
     (module/'src/main/AndroidManifest.xml').write_text(
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-        'xmlns:tools="http://schemas.android.com/tools">' + opt_out +
-        '<application android:label="Scanner consumer" /></manifest>')
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' +
+        declarations + '<application android:label="Scanner consumer" /></manifest>')
     deps='implementation("dev.offlinescan:scanner-ui-compose:'+version+'"); implementation("dev.offlinescan:scanner-processing-opencv:'+version+'")'
     if flavor=='ocr': deps+='; implementation("dev.offlinescan:scanner-ocr-tesseract:'+version+'")'
     (module/'build.gradle.kts').write_text('''plugins { id("com.android.application"); kotlin("android") }
@@ -67,15 +75,16 @@ fun fields(file: java.io.File, models: java.io.File): List<OcrFieldResult> =
  region=OcrRegion(0.1,0.1,0.8,0.3),characterWhitelist="0123456789",straightenLine=true))))
 '''
     (source/'Consumer.kt').write_text(code)
-subprocess.run([str(root/'gradlew'),'-p',str(work),':plain:assembleDebug',':ocr:assembleDebug','--console=plain'],check=True)
+subprocess.run([str(root/'gradlew'),'-p',str(work),':plain:assembleDebug',':ocr:assembleDebug',':online:assembleDebug','--console=plain'],check=True)
 report={'sdk_version':version,'archive_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'consumers':{}}
-for flavor in ('plain','ocr'):
+for flavor in ('plain', 'ocr', 'online'):
     apk=work/flavor/f'build/outputs/apk/debug/{flavor}-debug.apk'
     with zipfile.ZipFile(apk) as z:
-        permissions = apk_permissions(z.read('AndroidManifest.xml'))
-        assert 'android.permission.INTERNET' not in permissions, (flavor, permissions)
-        has_network_state = 'android.permission.ACCESS_NETWORK_STATE' in permissions
-        assert has_network_state == (flavor == 'plain'), (flavor, permissions)
+        manifest = z.read('AndroidManifest.xml')
+        permissions = apk_permissions(manifest)
+        expected = NETWORK_PERMISSIONS if flavor == 'online' else set()
+        assert NETWORK_PERMISSIONS.intersection(permissions) == expected, (flavor, permissions)
+        assert ORT_INITIALIZER not in manifest_names(manifest, 'provider'), flavor
         names=z.namelist()
         native=[n for n in names if n.startswith('lib/') and n.endswith('.so')]
         ocr_libs=[n for n in native if n.endswith('/libtesseract.so')]
@@ -83,4 +92,4 @@ for flavor in ('plain','ocr'):
         assert not any(n.endswith('.traineddata') for n in names), 'Models must remain host-owned'
         report['consumers'][flavor]={'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'native_libraries':native,'models_bundled':False,'ocr_bundled':bool(ocr_libs),'permissions':permissions}
 (root/'evidence/ocr-consumer-validation.json').write_text(json.dumps(report,indent=2)+'\n')
-print('Independent plain/OCR hosts compiled from archived Maven artifacts; optional native/model ownership checks passed.')
+print('Plain, OCR and online hosts passed network, telemetry, native library and model checks.')

@@ -29,6 +29,6 @@ here; the inference-weight grant is explicit Apache-2.0. This does not establish
 individual training-image provenance or remove third-party rights concerns.
 See the learned-model evaluation documentation for the reviewed evidence.
 
-Runtime: com.microsoft.onnxruntime:onnxruntime-android:1.24.1, MIT license.
+Runtime: com.microsoft.onnxruntime:onnxruntime-android:1.28.0, MIT license.
 Only CPU inference is enabled. No network access, account, Play services,
 downloads or model training are needed to use the bundled model.

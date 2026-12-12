@@ -5,7 +5,9 @@ android { namespace="dev.offlinescan.camera"; compileSdk=36; ndkVersion="28.2.13
     kotlinOptions { jvmTarget="17" }
 }
 dependencies { api(project(":scanner-core")); implementation(project(":scanner-processing-opencv"))
-    api(libs.camera.view); implementation(libs.camera.camera2); implementation(libs.camera.lifecycle)
+    // Still capture uses PreviewView. Video recording brings Media3 network monitoring.
+    api(libs.camera.view) { exclude(group = "androidx.camera", module = "camera-video") }
+    implementation(libs.camera.camera2); implementation(libs.camera.lifecycle)
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"); testImplementation("junit:junit:4.13.2") }
 
 

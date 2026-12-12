@@ -128,7 +128,7 @@
       "name": "libimage_processing_util_jni.so",
       "notice_evidence": [
         {
-          "apk_entry": "META-INF/androidx/collection/collection/LICENSE.txt",
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
           "entry": "META-INF/androidx/camera/camera-core/LICENSE.txt",
           "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
           "size_bytes": 10175
@@ -337,27 +337,27 @@
       "notice_evidence": [],
       "notice_status": "gap",
       "packaged_identity": {
-        "gnu_build_id": "a15ecc0324c31118e944371e89ae38fa3d75b086",
-        "load_image_sha256": "787ad52e2db520e26d2561ad4270bc2dca309c049f9b43d27dcab15454849e3c",
+        "gnu_build_id": "b178f5c22304a25ff481e608260312842627e868",
+        "load_image_sha256": "e541866f2f11623cd6a7187f6aa3959204e7fec9041c56376f3ff4db5d4bf106",
         "machine": 183
       },
-      "packaged_sha256": "50b4619acfd98bef794c85487f3b9dfa3c6939d00f3ab5974d8a49aad5eaca1b",
-      "packaged_size_bytes": 25763824,
+      "packaged_sha256": "324679b9a86f3160e36be940e794b507a627c0d34331585df62c7f6be75e8c0f",
+      "packaged_size_bytes": 28637280,
       "provenance_status": "reconciled",
       "source": {
         "abi": "arm64-v8a",
-        "archive_filename": "onnxruntime-android-1.24.1.aar",
-        "archive_sha256": "133134e2b01ffb91f8f66d46a3149f7fe402ac2e3e2d1df4f8fc679e999689f6",
-        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.24.1",
+        "archive_filename": "onnxruntime-android-1.28.0.aar",
+        "archive_sha256": "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9",
+        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.28.0",
         "identity": {
-          "gnu_build_id": "a15ecc0324c31118e944371e89ae38fa3d75b086",
-          "load_image_sha256": "787ad52e2db520e26d2561ad4270bc2dca309c049f9b43d27dcab15454849e3c",
+          "gnu_build_id": "b178f5c22304a25ff481e608260312842627e868",
+          "load_image_sha256": "e541866f2f11623cd6a7187f6aa3959204e7fec9041c56376f3ff4db5d4bf106",
           "machine": 183
         },
         "kind": "resolved_dependency",
         "name": "libonnxruntime.so",
-        "sha256": "71592ea77d4e6aed7877bbc3139a15cb77785c7d2a5b273c2832c3e56aca91b4",
-        "size_bytes": 25763824,
+        "sha256": "f826d8efb03adf0a84f10e7ba408f9d4cd11b0a2ccd8d08aeb0f7451fb50cacc",
+        "size_bytes": 28637280,
         "source_entry": "jni/arm64-v8a/libonnxruntime.so"
       }
     },
@@ -376,27 +376,27 @@
       "notice_evidence": [],
       "notice_status": "gap",
       "packaged_identity": {
-        "gnu_build_id": "9f11e6c3ebfea6e7017f090d4220fae1c719a8e3",
-        "load_image_sha256": "e7ce586e9f88680d4aee0dbd612ce2a71d7cdbe63142a1387f319a7a78ea61dc",
+        "gnu_build_id": "d693b50f9bde9935640d9adda356a6a0e3367e9c",
+        "load_image_sha256": "5c2d31e46ea2de3188171ad47f526f000dd5a8ebb59995a2e93c837b30e8f4c7",
         "machine": 183
       },
-      "packaged_sha256": "21570f242553627895bfaa95224d8fc7f6dd0432381fb1739555310ee214f096",
-      "packaged_size_bytes": 83432,
+      "packaged_sha256": "88fc443979767e45dbc26d4a4df6892c63adc326604e90b7033a4a970ea3845b",
+      "packaged_size_bytes": 83224,
       "provenance_status": "reconciled",
       "source": {
         "abi": "arm64-v8a",
-        "archive_filename": "onnxruntime-android-1.24.1.aar",
-        "archive_sha256": "133134e2b01ffb91f8f66d46a3149f7fe402ac2e3e2d1df4f8fc679e999689f6",
-        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.24.1",
+        "archive_filename": "onnxruntime-android-1.28.0.aar",
+        "archive_sha256": "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9",
+        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.28.0",
         "identity": {
-          "gnu_build_id": "9f11e6c3ebfea6e7017f090d4220fae1c719a8e3",
-          "load_image_sha256": "e7ce586e9f88680d4aee0dbd612ce2a71d7cdbe63142a1387f319a7a78ea61dc",
+          "gnu_build_id": "d693b50f9bde9935640d9adda356a6a0e3367e9c",
+          "load_image_sha256": "5c2d31e46ea2de3188171ad47f526f000dd5a8ebb59995a2e93c837b30e8f4c7",
           "machine": 183
         },
         "kind": "resolved_dependency",
         "name": "libonnxruntime4j_jni.so",
-        "sha256": "05afb25116dc68608cee6195dc074c49521d4b79639195b1755463d0118db469",
-        "size_bytes": 111976,
+        "sha256": "99db53ca399095cfa17f3f40924b1012a0ff5846c32198e8cef01dd8480f6b45",
+        "size_bytes": 111648,
         "source_entry": "jni/arm64-v8a/libonnxruntime4j_jni.so"
       }
     },
@@ -562,7 +562,7 @@
       "name": "libsurface_util_jni.so",
       "notice_evidence": [
         {
-          "apk_entry": "META-INF/androidx/collection/collection/LICENSE.txt",
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
           "entry": "META-INF/androidx/camera/camera-core/LICENSE.txt",
           "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
           "size_bytes": 10175
@@ -806,7 +806,7 @@
       "name": "libimage_processing_util_jni.so",
       "notice_evidence": [
         {
-          "apk_entry": "META-INF/androidx/collection/collection/LICENSE.txt",
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
           "entry": "META-INF/androidx/camera/camera-core/LICENSE.txt",
           "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
           "size_bytes": 10175
@@ -1015,27 +1015,27 @@
       "notice_evidence": [],
       "notice_status": "gap",
       "packaged_identity": {
-        "gnu_build_id": "57dedc2b8b1bac06e31116c056cc73c2b866fe55",
-        "load_image_sha256": "8786b7ba62563befc0ce7b5d80076f7b274b945e2f04852f88bb7fa7bfc4f815",
+        "gnu_build_id": "0a304a2c0d7e4fdd282ba2d2081bf16ea3b54f9c",
+        "load_image_sha256": "9e8be338c81d9912fb9ee6dfffa0a6f52943cbc55184d2bb725627b7b6ed1f1f",
         "machine": 62
       },
-      "packaged_sha256": "788d8fcf5942b4d762deb6af3b5f6af0e59ad1a2047447dafacf310950de1465",
-      "packaged_size_bytes": 31239096,
+      "packaged_sha256": "ba286047bfaa6c00d9fd82ffa7d7685ac84cba152378c8c44b1bd573ab1684cf",
+      "packaged_size_bytes": 34640104,
       "provenance_status": "reconciled",
       "source": {
         "abi": "x86_64",
-        "archive_filename": "onnxruntime-android-1.24.1.aar",
-        "archive_sha256": "133134e2b01ffb91f8f66d46a3149f7fe402ac2e3e2d1df4f8fc679e999689f6",
-        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.24.1",
+        "archive_filename": "onnxruntime-android-1.28.0.aar",
+        "archive_sha256": "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9",
+        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.28.0",
         "identity": {
-          "gnu_build_id": "57dedc2b8b1bac06e31116c056cc73c2b866fe55",
-          "load_image_sha256": "8786b7ba62563befc0ce7b5d80076f7b274b945e2f04852f88bb7fa7bfc4f815",
+          "gnu_build_id": "0a304a2c0d7e4fdd282ba2d2081bf16ea3b54f9c",
+          "load_image_sha256": "9e8be338c81d9912fb9ee6dfffa0a6f52943cbc55184d2bb725627b7b6ed1f1f",
           "machine": 62
         },
         "kind": "resolved_dependency",
         "name": "libonnxruntime.so",
-        "sha256": "f8875eef0e3587895fb79384908021952b0d5a8bbf55b707f7e9db54512e80ae",
-        "size_bytes": 31239096,
+        "sha256": "8a31feb45126d981ffac430bd10bc66cfa1036e0864a9fbd80a94121f3085800",
+        "size_bytes": 34640104,
         "source_entry": "jni/x86_64/libonnxruntime.so"
       }
     },
@@ -1054,27 +1054,27 @@
       "notice_evidence": [],
       "notice_status": "gap",
       "packaged_identity": {
-        "gnu_build_id": "7b8055c8bb62540025eb388d39f1daf02be26b62",
-        "load_image_sha256": "355bc8dd57e49432166f55922ed5531ddb45999124309be5f644acd7dff37a28",
+        "gnu_build_id": "5b876792c1bcd7fe7d73643f08bb991713336889",
+        "load_image_sha256": "db89556a8e62a4f9eb67f6aae6a429393feefc9f12e0ac256c74f7b9377eb332",
         "machine": 62
       },
-      "packaged_sha256": "3263e414ff17b7cfcadd7054aa808a23cc9bfad9f0b91102d30bfb08dddc08fb",
-      "packaged_size_bytes": 80592,
+      "packaged_sha256": "9ce174518547c1c8f8c99c08fa56783dbff8f665ae8fb81cc160587df5ecb058",
+      "packaged_size_bytes": 80288,
       "provenance_status": "reconciled",
       "source": {
         "abi": "x86_64",
-        "archive_filename": "onnxruntime-android-1.24.1.aar",
-        "archive_sha256": "133134e2b01ffb91f8f66d46a3149f7fe402ac2e3e2d1df4f8fc679e999689f6",
-        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.24.1",
+        "archive_filename": "onnxruntime-android-1.28.0.aar",
+        "archive_sha256": "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9",
+        "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.28.0",
         "identity": {
-          "gnu_build_id": "7b8055c8bb62540025eb388d39f1daf02be26b62",
-          "load_image_sha256": "355bc8dd57e49432166f55922ed5531ddb45999124309be5f644acd7dff37a28",
+          "gnu_build_id": "5b876792c1bcd7fe7d73643f08bb991713336889",
+          "load_image_sha256": "db89556a8e62a4f9eb67f6aae6a429393feefc9f12e0ac256c74f7b9377eb332",
           "machine": 62
         },
         "kind": "resolved_dependency",
         "name": "libonnxruntime4j_jni.so",
-        "sha256": "fa557f9ea7d4d92e9270bf4943ecb99e3dc4ed9ba4c3ba599c57f8362065015b",
-        "size_bytes": 100424,
+        "sha256": "064dbef1fe9eab5727974b051d9249f4d4079bd059f7275efb1e2d9fcacb92c4",
+        "size_bytes": 100016,
         "source_entry": "jni/x86_64/libonnxruntime4j_jni.so"
       }
     },
@@ -1240,7 +1240,7 @@
       "name": "libsurface_util_jni.so",
       "notice_evidence": [
         {
-          "apk_entry": "META-INF/androidx/collection/collection/LICENSE.txt",
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
           "entry": "META-INF/androidx/camera/camera-core/LICENSE.txt",
           "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
           "size_bytes": 10175
@@ -1431,14 +1431,14 @@
     ],
     "usage": "historical_inspection_only_not_final_runtime"
   },
-  "inspected_apk_sha256": "fb4d872a8fbe576fd6a414c3cd662e5e50ed481b6cbc8cebd4ec1a20c5bda8de",
+  "inspected_apk_sha256": "1588927fb6d2a4e25f9fd5c6bcaa3f68480eea121392178fa76ee69dd426658e",
   "license_review_status": "evidence_collected_reconciled",
   "mapping_gaps": [],
   "native_build": {
     "android_api": 26,
     "ndk_version": "28.2.13676358",
     "path": "evidence/native-build-manifest.json",
-    "runtime_artifacts_sha256": "71d52baa2f4e158bd4ffd5380e0e37dd5fb63d98bd9782631949f51d6d4ed801",
+    "runtime_artifacts_sha256": "8b13a2688e627aca20a76b07024af221d1a820f675f8dc626b367e6969966f9d",
     "sha256": "112002dce280f738bb4bb369d3f374d73d09a4ffa9ec38a245cbbf4adc951749",
     "source_archive_sha256": "fa3faf7581f1fa943c9e670cf57dd6ba1c5b4178f363a188a2c8bff1eb28b7e4",
     "source_url": "https://github.com/opencv/opencv/archive/refs/tags/4.12.0.zip"

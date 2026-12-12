@@ -22,7 +22,7 @@
     { "name": "mask_logits", "type": "float32", "shape": [1, 1, 64, 64], "values": "logits" }
   ],
   "runtime": {
-    "dependency": "com.microsoft.onnxruntime:onnxruntime-android:1.24.1",
+    "dependency": "com.microsoft.onnxruntime:onnxruntime-android:1.28.0",
     "executionProvider": "CPU",
     "maximumIntraOpThreads": 2,
     "interOpThreads": 1,

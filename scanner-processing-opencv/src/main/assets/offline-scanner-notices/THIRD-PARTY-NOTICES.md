@@ -10,7 +10,7 @@ Original scanner code is Apache-2.0 (LICENSE). Preserve this file, NOTICE, and t
 | CameraX | 1.7.0 | Apache-2.0; camera-core POM also declares BSD libyuv; full libyuv-LICENSE.txt retained |
 | AndroidX / Compose / Kotlin / coroutines / ONNX Runtime | Resolved runtime coordinates in runtime-inventory.json | POM declarations and embedded license and notice files in runtime-notices |
 | DocQuadNet-256 exported inference model | MakeACopy revision 01bebd394b9dd6f3a692f28aea7c0638085eb4da; unmodified ORT artifact | Apache-2.0 inference grant; full pinned LICENSE and NOTICE in processing assets. Scope and training-data caveat: docs/LEARNED-DETECTOR-RC8.md |
-| ONNX Runtime Android | 1.24.1 official Maven artifact; CPU inference | MIT; full LICENSE and upstream ThirdPartyNotices in processing assets |
+| ONNX Runtime Android | 1.28.0 official Maven artifact; CPU inference | MIT; full LICENSE and upstream ThirdPartyNotices in processing assets |
 | Gradle wrapper | 8.13 official wrapper with distribution checksum | Apache-2.0 |
 
 Build/test dependencies are separate: Android SDK tools have their distributed licenses; AndroidX Test is Apache-2.0, JUnit4 EPL-1.0 and Hamcrest BSD. These test frameworks are not SDK runtime dependencies.

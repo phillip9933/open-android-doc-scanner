@@ -170,17 +170,26 @@ def _length16(data: bytes, offset: int) -> tuple[int, int]:
     return first, offset + 2
 
 
+NETWORK_PERMISSIONS = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}
+ORT_INITIALIZER = "ai.onnxruntime.TelemetryInitializer"
+
+
 def apk_permissions(data: bytes) -> list[str]:
-    """Read requested permissions from Android binary XML, not an ASCII substring guess."""
+    return manifest_names(data, "uses-permission")
+
+
+def manifest_names(data: bytes, tag: str) -> list[str]:
+    """Read named manifest entries, including SDK-specific permission tags."""
     if data.lstrip().startswith(b"<"):
-        return xml_permissions(data)
+        return sorted({node.attrib[ANDROID_NAME] for node in ET.fromstring(data).iter()
+                       if node.tag.startswith(tag) and ANDROID_NAME in node.attrib})
     if len(data) < 8:
         raise ValueError("Truncated APK manifest")
     kind, header_size, total_size = struct.unpack_from("<HHI", data)
     if kind != 3 or header_size < 8 or total_size != len(data):
         raise ValueError("Invalid Android binary XML header")
     strings: list[str] = []
-    permissions = []
+    names = []
     position = header_size
     while position < total_size:
         if position + 8 > total_size:
@@ -218,7 +227,7 @@ def apk_permissions(data: bytes) -> list[str]:
             start, attribute_size, count = struct.unpack_from("<HHH", chunk, extension + 8)
             if attribute_size < 20 or extension + start + attribute_size * count > len(chunk):
                 raise ValueError("Invalid manifest attribute table")
-            if name.startswith("uses-permission"):
+            if name.startswith(tag):
                 for index in range(count):
                     attribute = extension + start + index * attribute_size
                     attribute_name = strings[struct.unpack_from("<I", chunk, attribute + 4)[0]]
@@ -227,13 +236,13 @@ def apk_permissions(data: bytes) -> list[str]:
                     value_index = struct.unpack_from("<I", chunk, attribute + 16)[0]
                     if attribute_name == "name":
                         if raw_index != 0xFFFFFFFF:
-                            permissions.append(strings[raw_index])
+                            names.append(strings[raw_index])
                         elif value_type == 3:
-                            permissions.append(strings[value_index])
+                            names.append(strings[value_index])
                         else:
-                            raise ValueError("Permission name has no string value")
+                            raise ValueError("Manifest name has no string value")
         position += chunk_size
-    return sorted(set(permissions))
+    return sorted(set(names))
 
 
 def xml_permissions(data: bytes) -> list[str]:
@@ -589,10 +598,13 @@ def audit(root: Path, apk: Path, graph: Path, aar: Path | None) -> dict:
         try:
             with zipfile.ZipFile(apk) as archive:
                 try:
-                    permissions = apk_permissions(archive.read("AndroidManifest.xml"))
+                    manifest = archive.read("AndroidManifest.xml")
+                    permissions = apk_permissions(manifest)
                     report["apk"]["permissions"] = permissions
-                    if "android.permission.INTERNET" in permissions:
-                        errors.append("INTERNET permission in actual APK binary manifest")
+                    for permission in sorted(NETWORK_PERMISSIONS.intersection(permissions)):
+                        errors.append(f"{permission} in actual APK binary manifest")
+                    if ORT_INITIALIZER in manifest_names(manifest, "provider"):
+                        errors.append("ONNX telemetry provider in sample APK")
                 except Exception as error:
                     errors.append(f"APK manifest inspection failed: {error}")
                 manifest_entry = "assets/docquad/model-manifest.json"
@@ -747,8 +759,8 @@ class AuditSelfTests(unittest.TestCase):
         }}
         self.assertIsNone(native_match(first, second))
 
-    def binary_manifest(self, utf8: bool) -> bytes:
-        values = ["uses-permission", "name", "android.permission.INTERNET"]
+    def binary_manifest(self, utf8: bool, tag="uses-permission", name="android.permission.INTERNET") -> bytes:
+        values = [tag, "name", name]
         encoded = [bytes([len(value), len(value)]) + value.encode() + b"\0" if utf8 else
                    struct.pack("<H", len(value)) + value.encode("utf-16-le") + b"\0\0" for value in values]
         string_data = b"".join(encoded)
@@ -760,6 +772,12 @@ class AuditSelfTests(unittest.TestCase):
         element += struct.pack("<IIHHHHHH", 0xFFFFFFFF, 0, 20, 20, 1, 0, 0, 0)
         element += struct.pack("<IIIHBBI", 0xFFFFFFFF, 1, 2, 8, 0, 3, 2)
         return struct.pack("<HHI", 3, 8, 8 + len(pool) + len(element)) + pool + element
+
+    def test_telemetry_provider_is_detected_without_internet_permission(self):
+        for utf8 in (True, False):
+            data = self.binary_manifest(utf8, "provider", ORT_INITIALIZER)
+            self.assertEqual([], apk_permissions(data))
+            self.assertEqual([ORT_INITIALIZER], manifest_names(data, "provider"))
 
     def test_binary_xml_reads_utf8_permission_attribute(self):
         self.assertEqual(["android.permission.INTERNET"], apk_permissions(self.binary_manifest(True)))
