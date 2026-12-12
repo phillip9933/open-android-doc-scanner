@@ -4,7 +4,7 @@ plugins {
     kotlin("jvm") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 }
-allprojects { group = "dev.offlinescan"; version = "1.2.0" }
+allprojects { group = "dev.offlinescan"; version = "1.3.0" }
 subprojects {
     if (name != "scanner-sample") {
         val moduleProject = this

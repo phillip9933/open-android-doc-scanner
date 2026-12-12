@@ -4,7 +4,9 @@ No host repositories or accounts were modified. Examples express the boundary on
 
 ## Host build requirements
 
-The published Scanner SDK 1.2.0 supports compile SDK 36. The Compose UI on this branch uses Compose BOM 2026.11.01. Apps that use this UI need compile SDK 37.1 or later. Android lists [Android Gradle Plugin 9.3.1 as the minimum for SDK 37.1](https://developer.android.com/build/releases/about-agp#api-level-support). The sample and test apps use that plugin with Gradle 9.5.0 and Kotlin 2.4.21.
+The Compose UI in Scanner SDK 1.3.0 uses Compose BOM 2026.11.01. Apps that use this UI need compile SDK 37.1 or later. Android lists [Android Gradle Plugin 9.3.1 as the minimum for SDK 37.1](https://developer.android.com/build/releases/about-agp#api-level-support). The sample and test apps use that plugin with Gradle 9.5.0 and Kotlin 2.4.21.
+
+If you must use compile SDK 36, keep all scanner modules at [1.2.0](https://github.com/phillip9933/open-android-doc-scanner/releases/tag/v1.2.0).
 
 Install Android SDK Platform 37.1 and Build Tools 36.0.0. Set the compile SDK in the app module.
 
@@ -40,7 +42,7 @@ Gradle module metadata pins ONNX Runtime Android to 1.28.0. This Android build h
 
 ## Optimized Android builds
 
-Scanner SDK 1.2.0 packages R8 consumer rules with the processing and optional OCR libraries. These preserve the Java names used by OpenCV, ONNX Runtime, Tesseract and Leptonica. The ONNX Runtime rule covers the entire `ai.onnxruntime` package, including classes used by other features in the host app.
+Scanner SDK 1.2.0 and later package R8 consumer rules with the processing and optional OCR libraries. These preserve the Java names used by OpenCV, ONNX Runtime, Tesseract and Leptonica. The ONNX Runtime rule covers the entire `ai.onnxruntime` package, including classes used by other features in the host app.
 
 Test a minified build of your app on each supported ABI. Open the scanner, detect a page with both detectors and, if you ship OCR, recognize text with your bundled models. The SDK verification host checks native startup without bundling language data.
 
@@ -90,7 +92,7 @@ These examples have not been integrated or accepted in OpenCloud or Kura. No hos
 
 ## Output detail and sample diagnostics
 
-Update all scanner modules together and recompile the host. See the [1.2.0 upgrade notes](RELEASE-1.2.0.md). Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
+Update all scanner modules together and recompile the host. See the [1.3.0 upgrade notes](https://github.com/phillip9933/open-android-doc-scanner/blob/v1.3.0/docs/RELEASE-1.3.0.md). Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
 
 `includeDiagnostics` defaults to false on ScannerFlow/AndroidExporter. Enabling it retains original copies and rendered JPEG pages in the committed output, exposed as `ScanOutput.diagnostics`; hosts must delete these with the rest of their owned output. The sample enables it for testing and provides sharing, dimensions and 100% viewing. Its Pictures/Download export and last-result reopening are sample features, not automatic SDK host behavior.
 
