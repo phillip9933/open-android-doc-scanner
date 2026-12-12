@@ -1,10 +1,17 @@
-plugins { id("com.android.application"); kotlin("android"); id("org.jetbrains.kotlin.plugin.compose") }
-android { namespace="dev.offlinescan.sample"; compileSdk=36; ndkVersion="28.2.13676358"
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
+android { namespace="dev.offlinescan.sample"
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    ndkVersion = "28.2.13676358"
     defaultConfig { applicationId="dev.offlinescan.sample"; minSdk=26; targetSdk=36; versionCode=24; versionName="1.2.0"; testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner"; ndk { abiFilters += listOf("arm64-v8a","x86_64") } }
     buildFeatures { compose=true }
-    sourceSets.getByName("debug").assets.srcDir(project(":scanner-ocr-tesseract").layout.buildDirectory.dir("ocr-test-assets"))
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget="17" }
+}
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.sources.assets?.addStaticSourceDirectory(
+            rootProject.file("scanner-ocr-tesseract/build/ocr-test-assets").absolutePath
+        )
+    }
 }
 dependencies { implementation(project(":scanner-ui-compose")); implementation(project(":scanner-ocr-tesseract")); implementation("androidx.activity:activity-compose:1.10.1"); implementation("androidx.exifinterface:exifinterface:1.4.1") }
 dependencies {

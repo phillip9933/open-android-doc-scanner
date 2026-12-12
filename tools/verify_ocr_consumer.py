@@ -38,8 +38,8 @@ rootProject.name="independent-scanner-consumers"
 include(":plain", ":ocr", ":online")
 ''')
 (work/'build.gradle.kts').write_text('''plugins {
- id("com.android.application") version "8.13.2" apply false
- kotlin("android") version "2.2.20" apply false
+ id("com.android.application") version "9.3.1" apply false
+ id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 }
 ''')
 (work/'gradle.properties').write_text('android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n')
@@ -59,11 +59,12 @@ for flavor in ('plain', 'ocr', 'online'):
         declarations + '<application android:label="Scanner consumer">' + activity + '</application></manifest>')
     deps='implementation("dev.offlinescan:scanner-ui-compose:'+version+'"); implementation("dev.offlinescan:scanner-processing-opencv:'+version+'")'
     if flavor=='ocr': deps+='; implementation("dev.offlinescan:scanner-ocr-tesseract:'+version+'")'
-    (module/'build.gradle.kts').write_text('''plugins { id("com.android.application"); kotlin("android") }
-android { namespace="example.'''+flavor+'''"; compileSdk=36
+    (module/'build.gradle.kts').write_text('''plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
+android { namespace="example.'''+flavor+'''"
+ buildFeatures { compose = true }
+ compileSdk { version = release(37) { minorApiLevel = 1 } }
  defaultConfig { applicationId="example.scanner.'''+flavor+'''"; minSdk=26; targetSdk=36 }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
- kotlinOptions { jvmTarget="17" }
  buildTypes.getByName("release") {
      isMinifyEnabled = true
      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -71,6 +72,13 @@ android { namespace="example.'''+flavor+'''"; compileSdk=36
 }
 dependencies { '''+deps+' }\n')
     code='package example\nimport dev.offlinescan.core.*\nimport dev.offlinescan.processing.OpenCvProcessor\nclass Consumer { val processor = OpenCvProcessor(); val config = ScanConfig() }\n'
+    # Compile a real call through the published Compose API in each independent app.
+    code += '''
+@androidx.compose.runtime.Composable
+fun ScanScreen(directory: java.io.File, complete: (ScanResult) -> Unit) {
+    dev.offlinescan.ui.ScannerFlow(outputDirectory = directory, onResult = complete)
+}
+'''
     if flavor=='ocr':
         code+='''class NativeSmoke : android.app.Activity() {
     override fun onCreate(state: android.os.Bundle?) {

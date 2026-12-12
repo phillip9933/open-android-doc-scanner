@@ -1,9 +1,8 @@
 plugins {
-    id("com.android.library") version "8.13.2" apply false
-    id("com.android.application") version "8.13.2" apply false
-    kotlin("android") version "2.2.20" apply false
-    kotlin("jvm") version "2.2.20" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
+    id("com.android.library") version "9.3.1" apply false
+    id("com.android.application") version "9.3.1" apply false
+    kotlin("jvm") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 }
 allprojects { group = "dev.offlinescan"; version = "1.2.0" }
 subprojects {
@@ -11,7 +10,7 @@ subprojects {
         val moduleProject = this
         apply(plugin = "maven-publish")
         plugins.withId("com.android.library") {
-            extensions.configure<com.android.build.gradle.LibraryExtension> { publishing { singleVariant("release") { withSourcesJar() } } }
+            extensions.configure<com.android.build.api.dsl.LibraryExtension> { publishing { singleVariant("release") { withSourcesJar() } } }
         }
         gradle.projectsEvaluated {
             moduleProject.extensions.configure<PublishingExtension> {

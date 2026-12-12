@@ -4,13 +4,13 @@ Start with [README](README.md), [Architecture](docs/ARCHITECTURE.md) and [Securi
 
 ## Development
 
-Use JDK 17 or 21, Android SDK platform 36 and NDK 28.2.13676358. Set `ANDROID_HOME` or an ignored `local.properties` containing `sdk.dir`. Use the checked-in Gradle wrapper from the repository root. On Windows, substitute `.\gradlew.bat` for `./gradlew`.
+Use JDK 17 or 21, Android SDK Platform 37.1 and NDK 28.2.13676358. Set `ANDROID_HOME` or an ignored `local.properties` containing `sdk.dir`. Use the checked-in Gradle wrapper from the repository root. On Windows, substitute `.\gradlew.bat` for `./gradlew`.
 
 ```sh
 ./gradlew :scanner-core:test :scanner-camera:testDebugUnitTest :scanner-sample:assembleDebug lint
 ```
 
-CI uses JDK 21 and build-tools 35.0.0. [Native build reproduction](docs/NATIVE-BUILD.md) covers rebuilding the bundled native libraries; it is separate from ordinary Kotlin/app builds.
+CI uses JDK 21 and Build Tools 36.0.0. [Native build reproduction](docs/NATIVE-BUILD.md) covers rebuilding the bundled native libraries; it is separate from ordinary Kotlin/app builds.
 
 ## Dependency updates
 

@@ -37,7 +37,9 @@ Making it public does not mean it is a polished production product or suitable f
 
 ## Build
 
-Requirements: JDK 17 or 21, Android SDK platform 36, AGP-selected build tools, NDK 28.2.13676358, public Google/Maven Central dependencies. Create an untracked `local.properties` with `sdk.dir=...` or set `ANDROID_HOME`. Run:
+To build this branch, install JDK 17 or 21, Android SDK Platform 37.1, Build Tools 36.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` or set `sdk.dir` in an untracked `local.properties` file. Gradle downloads dependencies from Google Maven and Maven Central.
+
+The published 1.2.0 SDK still supports compile SDK 36. See [host build requirements](docs/INTEGRATION.md#host-build-requirements) before you use the Compose UI from this branch.
 
 ```sh
 python3 tools/prepare_ocr_test_models.py

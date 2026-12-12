@@ -1,10 +1,11 @@
-plugins { id("com.android.library"); kotlin("android") }
-android { namespace="dev.offlinescan.processing"; compileSdk=36; ndkVersion="28.2.13676358"
+plugins { id("com.android.library") }
+android { namespace="dev.offlinescan.processing"
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    ndkVersion = "28.2.13676358"
     defaultConfig {
         consumerProguardFiles("consumer-rules.pro")
         minSdk=26; testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner"; ndk { abiFilters += listOf("arm64-v8a","x86_64") } }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget="17" }
 }
 dependencies { api(project(":scanner-core")); implementation(files("libs/opencv-java-4.12.0.jar")); implementation("androidx.exifinterface:exifinterface:1.4.1")
     val annotations = "androidx.annotation:annotation:1.11.0"
