@@ -1,15 +1,94 @@
 package dev.offlinescan.processing
 
+import dev.offlinescan.core.Detection
+import dev.offlinescan.core.DocumentOutlineFallback
 import dev.offlinescan.core.Geometry
 import dev.offlinescan.core.Point
 import dev.offlinescan.core.Quad
 import org.opencv.core.Point as Pixel
 import kotlin.math.*
 
-/** Proposes corners from observed straight edges. Callers still validate all four sides. */
+/** Fits and selects page outlines using the original, uncorrected pixels. */
 internal object PageEdges {
     private const val SAMPLES = 40
     private const val MIN_GRADIENT = 18
+
+    fun select(
+        prediction: Pair<Quad?, Double>?, candidate: Quad?, confidence: Double,
+        gray: ByteArray, width: Int, height: Int
+    ): Pair<Quad?, Double> {
+        if (prediction == null) return candidate to confidence
+        if (candidate == null) return prediction
+        val inner = prediction.first
+        if (inner != null && confidence >= 0.75 && confidence > prediction.second &&
+            surroundsText(candidate, inner, gray, width, height)) return candidate to confidence
+
+        // The shared selection policy uses only geometry and confidence. These
+        // provisional outlines stay local until the selected crop is measured.
+        val ai = Detection(inner, prediction.second, 0.0, 0.0, emptyList())
+        val chosen = DocumentOutlineFallback.refineStill(ai) {
+            Detection(candidate, confidence, 0.0, 0.0, emptyList())
+        }
+        return chosen.corners to chosen.confidence
+    }
+
+    /** A text block on pale paper can look like a small page to the model.
+     * Require clear margins, faint paper edges and no measured inner boundary.
+     */
+    private fun surroundsText(outer: Quad, inner: Quad, gray: ByteArray, width: Int, height: Int): Boolean {
+        if (Geometry.area(outer) < 2 * Geometry.area(inner)) return false
+        val page = outer.points
+        val text = inner.points
+        for (i in page.indices) {
+            val a = page[i]
+            val b = page[(i+1)%4]
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val margin = 0.04 * hypot(dx, dy)
+            if (text.any { dx * (it.y - a.y) - dy * (it.x - a.x) < margin }) return false
+        }
+        fun level(x: Double, y: Double): Int? {
+            val col = x.roundToInt()
+            val row = y.roundToInt()
+            if (col !in 0 until width || row !in 0 until height) return null
+            return gray[row * width + col].toInt() and 255
+        }
+        for (points in listOf(page, text)) {
+            for (i in points.indices) {
+                val a = points[i]
+                val b = points[(i+1)%4]
+                val dx = (b.x - a.x) * (width - 1)
+                val dy = (b.y - a.y) * (height - 1)
+                val length = hypot(dx, dy)
+                if (length < 18) return false
+                val nx = -dy * 5 / length
+                val ny = dx * 5 / length
+                var matches = 0
+                var darkLine = 0
+                for (j in 0 until SAMPLES) {
+                    val t = (j + 0.5) / SAMPLES
+                    val x = a.x * (width - 1) + t * dx
+                    val y = a.y * (height - 1) + t * dy
+                    val inside = level(x + nx, y + ny) ?: return false
+                    val outside = level(x - nx, y - ny) ?: return false
+                    if (points === page) {
+                        if (inside >= 170 && inside - outside in 5..30) matches++
+                    } else {
+                        // A printed stroke may coincide with one sample. A true paper
+                        // boundary separates the two regions at both distances.
+                        val onEdge = level(x, y) ?: return false
+                        if (onEdge < minOf(inside, outside) - 12) darkLine++
+                        val fartherIn = level(x + 2 * nx, y + 2 * ny) ?: return false
+                        val fartherOut = level(x - 2 * nx, y - 2 * ny) ?: return false
+                        if ((inside >= 170 && abs(inside - outside) < 4) ||
+                            (fartherIn >= 170 && abs(fartherIn - fartherOut) < 4)) matches++
+                    }
+                }
+                if (matches < SAMPLES * 0.75 || darkLine > SAMPLES * 0.5) return false
+            }
+        }
+        return true
+    }
 
     private class Line(val x: Double, val y: Double, val dx: Double, val dy: Double) {
         fun intersect(other: Line): Pixel? {

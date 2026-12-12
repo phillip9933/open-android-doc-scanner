@@ -1,6 +1,7 @@
 package dev.offlinescan.processing
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -58,6 +59,76 @@ class StillBenchmarkTest {
             assertTrue(shadows.isNotEmpty())
             for (shadow in shadows) assertNull(standard.detect(shadow.file, config, NeverCancelled).corners)
         } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun recoverFaintPaperAndNarrowReceiptsWithoutSelectingBackgrounds() {
+        val dir = File(context.cacheDir, "recovery-${System.nanoTime()}").apply { check(mkdirs()) }
+        try {
+            val cases = fixtures(dir, "held-out").filter {
+                it.category in setOf("light-shadow", "cross-shadow", "faint-light", "narrow-receipt") || it.truth == null
+            }
+            assertTrue(cases.count { it.truth != null } >= 18)
+            assertTrue(cases.any { it.truth == null })
+            val failures = mutableListOf<String>()
+            LearnedDocumentDetector(context).use { detector ->
+                for (input in cases) {
+                    val result = detector.detectDocument(input.file, config, NeverCancelled)
+                    val actual = result.corners?.takeIf { result.confidence >= 0.60 && Geometry.valid(it) }
+                    val expected = input.truth
+                    if (expected == null) {
+                        if (actual != null) failures.add(input.file.name)
+                    } else if (actual == null || intersectionOverUnion(expected, actual) < 0.90) {
+                        failures.add(input.file.name)
+                    }
+                }
+            }
+            assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun preserveWeakEdgesAfterJpegCompression() {
+        val dir = File(context.cacheDir, "compressed-${System.nanoTime()}").apply { check(mkdirs()) }
+        try {
+            val cases = fixtures(dir, "held-out").filter {
+                it.category in setOf("moving-penumbra", "cross-shadow", "light-shadow", "textured-light", "negative-shadow")
+            }
+            assertTrue(cases.size >= 40)
+            val file = File(dir, "compressed.jpg")
+            for (input in cases) {
+                val image = requireNotNull(BitmapFactory.decodeFile(input.file.absolutePath))
+                try {
+                    file.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+                } finally { image.recycle() }
+                val result = standard.detect(file, config, NeverCancelled)
+                val expected = input.truth
+                if (expected == null) {
+                    assertNull(input.file.name, result.corners)
+                } else {
+                    assertTrue(input.file.name, result.confidence >= 0.60)
+                    assertTrue(input.file.name, intersectionOverUnion(expected, requireNotNull(result.corners)) >= 0.90)
+                }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun preserveRealInsetBoundariesOnPalePaper() {
+        val outer = Quad(Point(.1,.1), Point(.9,.1), Point(.9,.9), Point(.1,.9))
+        val inner = Quad(Point(.3,.3), Point(.7,.3), Point(.7,.7), Point(.3,.7))
+        val width = 201
+        val gray = ByteArray(width * width) { 225.toByte() }
+        fun fill(start: Int, end: Int, value: Int) {
+            for (y in start..end) for (x in start..end) gray[y * width + x] = value.toByte()
+        }
+        fun selected() = PageEdges.select(inner to .72, outer, .82, gray, width, width).first
+        fill(20, 180, 238)
+        fill(60, 140, 210)
+        assertEquals(inner, selected())
+        fill(60, 140, 40)
+        fill(62, 138, 238)
+        assertEquals(inner, selected())
+        fill(60, 140, 238)
+        assertEquals(outer, selected())
+        assertEquals(inner, PageEdges.select(inner to .85, outer, .82, gray, width, width).first)
     }
 
     @Test fun preserveMeasuredSidesWhenPerspectiveIsAmbiguous() {

@@ -108,7 +108,7 @@ class OpenCvProcessor : ImageProcessor {
     fun detectBitmap(bitmap: Bitmap, cancellation: Cancellation = NeverCancelled): Detection =
         detectStillBitmap(bitmap, null, cancellation)
 
-    internal fun detectStillBitmap(bitmap: Bitmap, seed: Quad?, cancellation: Cancellation): Detection = nativeWork(cancellation) { checked ->
+    internal fun detectStillBitmap(bitmap: Bitmap, prediction: Pair<Quad?, Double>?, cancellation: Cancellation): Detection = nativeWork(cancellation) { checked ->
         checked.check()
         if (bitmap.isRecycled || bitmap.width < 2 || bitmap.height < 2) fail(ErrorCode.INVALID_IMAGE, "Camera image is unavailable")
         Mats().use { mats ->
@@ -122,7 +122,7 @@ class OpenCvProcessor : ImageProcessor {
                 Utils.bitmapToMat(input, rgba)
                 val rgb = mats.mat()
                 Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-                detectMat(rgb, mats, checked, seed)
+                detectMat(rgb, mats, checked, prediction)
             } finally { reduced?.takeIf { it !== bitmap }?.recycle() }
         }
     }
@@ -503,20 +503,27 @@ class OpenCvProcessor : ImageProcessor {
         field.put(0, 0, pixels)
     }
 
-    private fun detectMat(rgb: Mat, mats: Mats, cancellation: Cancellation, seed: Quad? = null): Detection {
+    private fun detectMat(rgb: Mat, mats: Mats, cancellation: Cancellation, prediction: Pair<Quad?, Double>? = null): Detection {
         val gray = mats.mat(); Imgproc.cvtColor(rgb, gray, Imgproc.COLOR_RGB2GRAY)
-        val brightness = (Core.mean(gray).`val`[0] / 255.0).coerceIn(0.0, 1.0)
         val signature = mats.mat(); Imgproc.resize(gray, signature, Size(8.0, 8.0), 0.0, 0.0, Imgproc.INTER_AREA)
         val pixels = ByteArray(64); signature.get(0, 0, pixels)
         val scene = pixels.map { (it.toInt() and 255) / 255.0 }
         cancellation.check()
         val luminance = ByteArray(gray.rows() * gray.cols())
         gray.get(0, 0, luminance)
+        // Only the chosen outline needs the expensive perspective warp and tile analysis.
+        fun measure(candidate: Quad?, confidence: Double): Detection {
+            val (outline, score) = PageEdges.select(prediction, candidate, confidence, luminance, gray.cols(), gray.rows())
+            cancellation.check()
+            val quality = outline?.let { documentQuality(gray, it, mats, cancellation) }
+            return Detection(outline, score, quality?.brightness ?: (Core.mean(gray).`val`[0] / 255.0).coerceIn(0.0, 1.0),
+                quality?.sharpness ?: wholeFrameSharpness(gray, mats), scene, quality?.informativeTiles)
+        }
+        val seed = prediction?.first
         if (seed != null) {
             val snapped = PageEdges.snap(seed, luminance, gray.cols(), gray.rows())
             if (snapped != null && sideEvidence(snapped, luminance, gray.cols(), gray.rows()) != null) {
-                val quality = documentQuality(gray, snapped, mats, cancellation)
-                return Detection(snapped, 0.86, quality.brightness, quality.sharpness, scene, quality.informativeTiles)
+                return measure(snapped, 0.86)
             }
         }
         val blurred = mats.mat(); Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
@@ -543,6 +550,9 @@ class OpenCvProcessor : ImageProcessor {
                     val hsv=mats.mat(); val saturation=mats.mat(); val smooth=mats.mat()
                     Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
                     Core.extractChannel(hsv,saturation,1)
+                    // A channel with this little range cannot pass sideEvidence.
+                    val range = Core.minMaxLoc(saturation)
+                    if (range.maxVal - range.minVal < MIN_SIDE_CONTRAST) continue
                     evidence=ByteArray(gray.rows()*gray.cols()).also {saturation.get(0,0,it)}
                     Imgproc.GaussianBlur(saturation,smooth,Size(5.0,5.0),0.0)
                     Imgproc.Canny(smooth,edges,12.0,40.0)
@@ -563,13 +573,17 @@ class OpenCvProcessor : ImageProcessor {
                     Imgproc.threshold(distance, edges, threshold, 255.0, Imgproc.THRESH_BINARY)
                 }
                 OutlinePass.THRESHOLD -> Imgproc.threshold(blurred, edges, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
-                OutlinePass.LOCAL_EDGES -> {
-                    val normalized=normalizeIllumination(gray,mats)
-                    localContrast=normalized
-                    localPixels=ByteArray(gray.rows()*gray.cols()).also { normalized.get(0,0,it) }
-                    // A weak edge in a shadow may only separate after normalization.
-                    // sideEvidence still requires a jump in the uncorrected pixels on every side.
-                    Imgproc.Canny(normalized, edges, 4.0, 12.0)
+                OutlinePass.LOCAL_EDGES, OutlinePass.SHADOW_EDGES -> {
+                    // Keep the broad field first. The smaller field follows steeper
+                    // shadows, but can also follow JPEG blocks near a weak edge.
+                    val shadow = pass == OutlinePass.SHADOW_EDGES
+                    val normalized = normalizeIllumination(gray, mats, if (shadow) 3.0 else 10.0)
+                    localContrast = normalized
+                    val samples = localPixels ?: ByteArray(luminance.size).also { localPixels = it }
+                    normalized.get(0, 0, samples)
+                    // Both passes still require a jump in the original pixels on every side.
+                    if (shadow) Imgproc.Canny(normalized, edges, 5.0, 12.0, 3, true)
+                    else Imgproc.Canny(normalized, edges, 4.0, 12.0)
                 }
                 OutlinePass.LOCAL_THRESHOLD -> Imgproc.threshold(localContrast!!,edges,0.0,255.0,Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
             }
@@ -672,16 +686,16 @@ class OpenCvProcessor : ImageProcessor {
             } finally { contours.forEach { it.release() } }
             // Supported edge or threshold candidates stop before additional fallbacks, avoiding
             // corrected illumination fragments displacing an already accepted document.
-            if ((pass == OutlinePass.COLOR_BACKDROP || pass == OutlinePass.THRESHOLD || pass == OutlinePass.LOCAL_EDGES) && best != null) break
+            if (best != null && (pass == OutlinePass.COLOR_BACKDROP || pass == OutlinePass.THRESHOLD || pass.normalized)) break
         }
         cancellation.check()
-        val quality = best?.let { documentQuality(gray, it, mats, cancellation) }
-        return Detection(best, if (best == null) 0.0 else confidence, quality?.brightness ?: brightness, quality?.sharpness ?: wholeFrameSharpness(gray,mats), scene, quality?.informativeTiles)
+        return measure(best, confidence)
     }
 
     private enum class OutlinePass(val segmented: Boolean = false, val normalized: Boolean = false) {
         EDGES, FAINT_EDGES, SATURATION, COLOR_PANEL(segmented = true), COLOR_BACKDROP(segmented = true), THRESHOLD(segmented = true),
-        LOCAL_EDGES(normalized = true), LOCAL_THRESHOLD(segmented = true, normalized = true)
+        LOCAL_EDGES(normalized = true), LOCAL_THRESHOLD(segmented = true, normalized = true),
+        SHADOW_EDGES(normalized = true)
     }
 
     private fun cardWithInsetField(outer: Quad, field: Quad, width: Int, height: Int): Boolean {
@@ -847,23 +861,22 @@ class OpenCvProcessor : ImageProcessor {
     }
 
     /** Candidate-only shading correction. Never changes the original or scene-quality measures. */
-    private fun normalizeIllumination(gray: Mat,mats: Mats): Mat {
-        val small=mats.mat(); val field=mats.mat(); val source=mats.mat(); val ratio=mats.mat()
+    private fun normalizeIllumination(gray: Mat, mats: Mats, sigma: Double): Mat {
+        val small=mats.mat(); val field=mats.mat()
         val output=mats.mat()
         try {
             val scale=minOf(1.0,160.0/maxOf(gray.cols(),gray.rows()))
             Imgproc.resize(gray,small,Size(maxOf(2.0,gray.cols()*scale),maxOf(2.0,gray.rows()*scale)),0.0,0.0,Imgproc.INTER_AREA)
-            Imgproc.GaussianBlur(small,small,Size(0.0,0.0),10.0)
+            Imgproc.GaussianBlur(small, small, Size(0.0, 0.0), sigma)
             Imgproc.resize(small,field,gray.size(),0.0,0.0,Imgproc.INTER_LINEAR)
-            field.convertTo(field,CvType.CV_32F)
             // Bound amplification in near-black areas; darkness cannot create missing evidence.
             Core.max(field,Scalar(24.0),field)
-            gray.convertTo(source,CvType.CV_32F)
-            Core.divide(source,field,ratio,128.0)
-            ratio.convertTo(output,CvType.CV_8U)
+            // Both inputs are 8-bit. OpenCV can scale and round directly into
+            // the Canny input without three full-frame float buffers.
+            Core.divide(gray, field, output, 128.0, CvType.CV_8U)
             Imgproc.GaussianBlur(output,output,Size(5.0,5.0),0.0)
             return output
-        } finally { small.release(); field.release(); source.release(); ratio.release() }
+        } finally { small.release(); field.release() }
     }
 
     /** Fit each observed straight side, excluding corner arcs, then intersect adjacent lines. */
@@ -874,17 +887,41 @@ class OpenCvProcessor : ImageProcessor {
             val a=p[i]; val b=p[(i+1)%4]; val dx=b.x-a.x; val dy=b.y-a.y
             val length=hypot(dx,dy)
             if (length < 18) return null
-            val nearby=boundary.filter { v ->
-                val t=((v.x-a.x)*dx+(v.y-a.y)*dy)/(length*length)
-                t in 0.08..0.92 && abs((v.x-a.x)*dy-(v.y-a.y)*dx)/length <= maxOf(3.0,length*0.012)
+            // Rounded ends of a narrow receipt can move by several pixels during
+            // polygon approximation. Limit the extra search to the short ends.
+            val adjacent = p[(i+2)%4]
+            val nextLength = hypot(adjacent.x-b.x, adjacent.y-b.y)
+            val window = if (nextLength > 5 * length) 7.0 else maxOf(3.0, length * 0.012)
+            // Fit from moments relative to the first corner. This avoids allocating
+            // a point list and rescanning it for every statistic on every proposal.
+            var count = 0
+            var sx = 0.0
+            var sy = 0.0
+            var sxx = 0.0
+            var syy = 0.0
+            var sxy = 0.0
+            for (v in boundary) {
+                val u = v.x - a.x
+                val w = v.y - a.y
+                val t = (u * dx + w * dy) / (length * length)
+                if (t !in 0.08..0.92 || abs(u * dy - w * dx) > window * length) continue
+                count++
+                sx += u
+                sy += w
+                sxx += u * u
+                syy += w * w
+                sxy += u * w
             }
-            if (nearby.size < maxOf(10,(length*0.35).toInt())) return null
-            val x=nearby.map { it.x }.average(); val y=nearby.map { it.y }.average()
-            val xx=nearby.sumOf { (it.x-x).pow(2) }; val yy=nearby.sumOf { (it.y-y).pow(2) }
-            val xy=nearby.sumOf { (it.x-x)*(it.y-y) }
-            val angle=0.5*atan2(2*xy,xx-yy)
-            val ux=cos(angle); val uy=sin(angle)
-            val residual=sqrt(nearby.sumOf { ((it.x-x)*uy-(it.y-y)*ux).pow(2) }/nearby.size)
+            if (count < maxOf(10, (length * 0.35).toInt())) return null
+            val x = a.x + sx / count
+            val y = a.y + sy / count
+            val xx = sxx - sx * sx / count
+            val yy = syy - sy * sy / count
+            val xy = sxy - sx * sy / count
+            val angle = 0.5 * atan2(2 * xy, xx - yy)
+            val ux = cos(angle)
+            val uy = sin(angle)
+            val residual = sqrt(maxOf(0.0, (xx * uy * uy + yy * ux * ux - 2 * xy * ux * uy) / count))
             if (residual > 2.5) return null
             Line(x,y,ux,uy)
         }
@@ -931,7 +968,7 @@ class OpenCvProcessor : ImageProcessor {
             }
             val coverage=contrasts.count { it>=4.0 }/32.0
             val strength=contrasts.sorted()[16]
-            if (coverage<0.70 || strength<5.0) return null
+            if (coverage<0.70 || strength<MIN_SIDE_CONTRAST) return null
             if (normalized==null) coverage*minOf(1.0,strength/20.0) else {
                 val rawStrength=rawJumps.sorted()[16]
                 if (rawJumps.count { it>=2.5 }/32.0 < 0.65 || rawStrength<2.5) return null
@@ -977,6 +1014,7 @@ class OpenCvProcessor : ImageProcessor {
 
     companion object {
         private const val DETECT_EDGE = 960
+        private const val MIN_SIDE_CONTRAST = 5.0
         private const val RENDER_EDGE = 8192
         private const val PREVIEW_EDGE = 2048
         // A conservative working-set estimate includes decoded RGB, perspective/rotation

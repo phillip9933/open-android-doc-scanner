@@ -34,6 +34,12 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
 
     @Synchronized
     fun detectBitmap(bitmap: Bitmap, cancellation: Cancellation = NeverCancelled): Detection {
+        val (corners, confidence) = predict(bitmap, cancellation)
+        return quality.measureDetectionBitmap(bitmap, corners, confidence, cancellation)
+    }
+
+    @Synchronized
+    private fun predict(bitmap: Bitmap, cancellation: Cancellation): Pair<Quad?, Double> {
         check(!closed) { "Learned detector has been closed" }
         lastEvidence = null
         cancellation.check()
@@ -64,7 +70,7 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
             throw ScanException(ScanError(ErrorCode.PROCESSING, "Offline AI document detection could not run"), error)
         }
         cancellation.check()
-        return quality.measureDetectionBitmap(bitmap, decoded.first, decoded.second, cancellation)
+        return decoded
     }
 
     /** Uses the same upright coordinate convention and resource bounds as Standard. */
@@ -75,10 +81,7 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
     @androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)
     fun detectDocument(source: File, config: ScanConfig, cancellation: Cancellation): Detection =
         withUpright(source, config, cancellation) { upright ->
-            val ai = detectBitmap(upright, cancellation)
-            DocumentOutlineFallback.refineStill(ai) {
-                quality.detectStillBitmap(upright, ai.corners, cancellation)
-            }
+            quality.detectStillBitmap(upright, predict(upright, cancellation), cancellation)
         }
 
     private inline fun withUpright(source: File, config: ScanConfig, cancellation: Cancellation,
@@ -132,7 +135,7 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
         fun normalized(x: Double, y: Double) = Point((x-left)/(width*scale), (y-top)/(height*scale))
     }
 
-    // detectBitmap and close are synchronized; each detector owns one reusable workspace.
+    // predict and close are synchronized; each detector owns one reusable workspace.
     private class ModelInput : AutoCloseable {
         private val pixels = IntArray(256 * 256)
         private val channels = FloatArray(3 * pixels.size)
