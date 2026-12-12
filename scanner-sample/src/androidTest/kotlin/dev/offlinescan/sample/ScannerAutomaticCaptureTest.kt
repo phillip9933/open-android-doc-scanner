@@ -2,6 +2,8 @@ package dev.offlinescan.sample
 
 import android.Manifest
 import android.graphics.BitmapFactory
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.activity.compose.setContent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,41 @@ class ScannerAutomaticCaptureTest {
         val frames=AtomicInteger()
         val errors=Collections.synchronizedList(mutableListOf<ScanError>())
         val originals=Collections.synchronizedList(mutableListOf<Original>())
+    }
+
+    /** Timings exclude camera startup and the stability gate. Fixed corners isolate shutter behavior. */
+    @Test fun benchmarkAutomaticBurst() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("burstBenchmark") == "true")
+        val harness = mount(rejectStills = false)
+        try {
+            awaitReady(harness)
+            repeat(7) { index ->
+                val target = File(harness.directory, "burst-$index.jpg")
+                val result = AtomicReference<String?>()
+                val priorFrames = harness.frames.get()
+                compose.waitUntil(5000) { harness.frames.get() > priorFrames }
+                val priorShots = harness.originals.size
+                compose.runOnUiThread {
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    fun complete(status: String) {
+                        val ms = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+                        result.set("burst $index $status $ms shots=${harness.originals.size - priorShots}")
+                    }
+                    requireNotNull(harness.camera.get()).capture(target, true,
+                        { complete("rejected") }, { complete("saved") })
+                }
+                compose.waitUntil(20000) { result.get() != null || harness.errors.isNotEmpty() }
+                assertTrue(harness.errors.isEmpty())
+                val status = requireNotNull(result.get())
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+                    putString("stream", "\n$status\n")
+                })
+                if (target.exists()) {
+                    val best = harness.originals.drop(priorShots).maxBy { it.quality.sharpness }
+                    assertEquals(best.sha256, sha256(target))
+                }
+            }
+        } finally { dispose(harness) }
     }
 
     @Test fun automaticCapturePublishesSharpestOriginalOfTwoAndRemovesStagingFiles() {

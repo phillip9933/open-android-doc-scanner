@@ -52,4 +52,16 @@ class DocumentOutlineFallbackTest {
             DocumentOutlineFallback.onStill(miss) { throw java.util.concurrent.CancellationException() }
         }
     }
+
+    @Test fun oneCoveredCornerNeedsThreeMatchingCornersAndStrongerOuterEdges() {
+        val outer = Quad(Point(.2,.2), Point(.8,.2), Point(.8,.8), Point(.2,.8))
+        val visible = edge.copy(corners = outer, confidence = .86)
+        val clipped = edge.copy(corners = Quad(Point(.28,.28), outer.points[1], outer.points[2], outer.points[3]))
+        assertTrue(Geometry.intersectionOverUnion(outer, clipped.corners!!) in .80.. .89)
+        assertSame(visible, DocumentOutlineFallback.refineStill(clipped) { visible })
+        assertSame(clipped, DocumentOutlineFallback.refineStill(clipped) { visible.copy(confidence = .78) })
+        val shifted = visible.copy(corners = Quad(outer.points[0], Point(.76,.2), outer.points[2], outer.points[3]))
+        assertSame(clipped, DocumentOutlineFallback.refineStill(clipped) { shifted })
+        assertSame(visible, DocumentOutlineFallback.refineStill(visible) { clipped.copy(confidence = .94) })
+    }
 }

@@ -530,12 +530,11 @@ private fun ScannerSessionFlow(
 private fun detectStill(file: File, config: ScanConfig, cancellation: Cancellation,
                        learned: LearnedDocumentDetector, standard: ImageProcessor): Detection =
     if (config.detectionMode == DetectionMode.STANDARD) standard.detect(file, config, cancellation)
-    else {
-        val ai = learned.detect(file, config, cancellation)
-        val edges = { standard.detect(file, config, cancellation) }
-        if (config.mode == ScanMode.PHOTO) DocumentOutlineFallback.onStill(ai, edges)
-        else DocumentOutlineFallback.refineStill(ai, edges)
-    }
+    else if (config.mode == ScanMode.PHOTO) {
+        DocumentOutlineFallback.onStill(learned.detect(file, config, cancellation)) {
+            standard.detect(file, config, cancellation)
+        }
+    } else learned.detectDocument(file, config, cancellation)
 
 private fun importPage(
     session: ScanSession,

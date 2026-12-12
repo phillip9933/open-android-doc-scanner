@@ -228,6 +228,11 @@ class LearnedDocumentDetectorTest {
                             assertEquals(expected.confidence,actual.confidence,1e-6)
                             assertEquals(expected.corners,actual.corners)
                             assertEquals(expected.sceneSignature,actual.sceneSignature)
+                            val document = detector.detectDocument(source, ScanConfig(), NeverCancelled)
+                            val expectedEdges = OpenCvProcessor().detectBitmap(upright)
+                            assertEquals(expectedEdges.sceneSignature, document.sceneSignature)
+                            assertTrue(intersectionOverUnion(requireNotNull(expectedEdges.corners),
+                                requireNotNull(document.corners)) > 0.95)
                         } finally { upright.takeIf { it !== original }?.recycle() }
                     }
                 }
@@ -384,26 +389,27 @@ class LearnedDocumentDetectorTest {
         return Quad(p[0],p[1],p[2],p[3])
     }
 
-    private fun intersectionOverUnion(a: Quad,b: Quad): Double {
-        var polygon=a.points
-        for (i in b.points.indices) {
-            if (polygon.isEmpty()) break
-            val start=b.points[i]; val end=b.points[(i+1)%4]
-            fun distance(p: Point)=(end.x-start.x)*(p.y-start.y)-(end.y-start.y)*(p.x-start.x)
-            val output=ArrayList<Point>(); var previous=polygon.last(); var before=distance(previous)
-            for (current in polygon) {
-                val after=distance(current)
-                if ((before>=-1e-12)!=(after>=-1e-12)) {
-                    val t=(before/(before-after)).coerceIn(0.0,1.0)
-                    output.add(Point(previous.x+(current.x-previous.x)*t,previous.y+(current.y-previous.y)*t))
-                }
-                if (after>=-1e-12) output.add(current)
-                previous=current; before=after
+}
+
+internal fun intersectionOverUnion(a: Quad,b: Quad): Double {
+    var polygon=a.points
+    for (i in b.points.indices) {
+        if (polygon.isEmpty()) break
+        val start=b.points[i]; val end=b.points[(i+1)%4]
+        fun distance(p: Point)=(end.x-start.x)*(p.y-start.y)-(end.y-start.y)*(p.x-start.x)
+        val output=ArrayList<Point>(); var previous=polygon.last(); var before=distance(previous)
+        for (current in polygon) {
+            val after=distance(current)
+            if ((before>=-1e-12)!=(after>=-1e-12)) {
+                val t=(before/(before-after)).coerceIn(0.0,1.0)
+                output.add(Point(previous.x+(current.x-previous.x)*t,previous.y+(current.y-previous.y)*t))
             }
-            polygon=output
+            if (after>=-1e-12) output.add(current)
+            previous=current; before=after
         }
-        val intersection=if(polygon.size<3) 0.0 else abs(polygon.indices.sumOf { i -> val p=polygon[i];val q=polygon[(i+1)%polygon.size];p.x*q.y-q.x*p.y })/2
-        val union=Geometry.area(a)+Geometry.area(b)-intersection
-        return if(union<=0) 0.0 else (intersection/union).coerceIn(0.0,1.0)
+        polygon=output
     }
+    val intersection=if(polygon.size<3) 0.0 else abs(polygon.indices.sumOf { i -> val p=polygon[i];val q=polygon[(i+1)%polygon.size];p.x*q.y-q.x*p.y })/2
+    val union=Geometry.area(a)+Geometry.area(b)-intersection
+    return if(union<=0) 0.0 else (intersection/union).coerceIn(0.0,1.0)
 }

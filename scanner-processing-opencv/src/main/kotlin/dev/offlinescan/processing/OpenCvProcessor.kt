@@ -105,7 +105,10 @@ class OpenCvProcessor : ImageProcessor {
     }
 
     /** Corners refer to the supplied bitmap's current visual orientation, without EXIF transforms. */
-    fun detectBitmap(bitmap: Bitmap, cancellation: Cancellation = NeverCancelled): Detection = nativeWork(cancellation) { checked ->
+    fun detectBitmap(bitmap: Bitmap, cancellation: Cancellation = NeverCancelled): Detection =
+        detectStillBitmap(bitmap, null, cancellation)
+
+    internal fun detectStillBitmap(bitmap: Bitmap, seed: Quad?, cancellation: Cancellation): Detection = nativeWork(cancellation) { checked ->
         checked.check()
         if (bitmap.isRecycled || bitmap.width < 2 || bitmap.height < 2) fail(ErrorCode.INVALID_IMAGE, "Camera image is unavailable")
         Mats().use { mats ->
@@ -119,7 +122,7 @@ class OpenCvProcessor : ImageProcessor {
                 Utils.bitmapToMat(input, rgba)
                 val rgb = mats.mat()
                 Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-                detectMat(rgb, mats, checked)
+                detectMat(rgb, mats, checked, seed)
             } finally { reduced?.takeIf { it !== bitmap }?.recycle() }
         }
     }
@@ -309,8 +312,13 @@ class OpenCvProcessor : ImageProcessor {
             val sine = abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) / (ab * bc)
             if (ab < 2 || !sine.isFinite() || sine < 0.015) fail(ErrorCode.INVALID_GEOMETRY, "Crop is too small or nearly degenerate")
         }
-        val width = maxOf(length(0, 1), length(3, 2)) + 1
-        val height = maxOf(length(0, 3), length(1, 2)) + 1
+        var width = maxOf(length(0, 1), length(3, 2)) + 1
+        var height = maxOf(length(0, 3), length(1, 2)) + 1
+        val ratio = PageAspect.estimate(quad, source.cols(), source.rows())
+        // Preserve sampled detail, limit enlargement and apply both resource caps afterwards.
+        if (ratio != null && ratio * height / width in 0.70..1.43) {
+            if (ratio * height > width) width = ratio * height else height = width / ratio
+        }
         val scale = minOf(1.0, maxDimension / maxOf(width, height), sqrt(maxPixels / (width * height)))
         val w = maxOf(2, floor(width * scale).toInt())
         val h = maxOf(2, floor(height * scale).toInt())
@@ -495,21 +503,28 @@ class OpenCvProcessor : ImageProcessor {
         field.put(0, 0, pixels)
     }
 
-    private fun detectMat(rgb: Mat, mats: Mats, cancellation: Cancellation): Detection {
+    private fun detectMat(rgb: Mat, mats: Mats, cancellation: Cancellation, seed: Quad? = null): Detection {
         val gray = mats.mat(); Imgproc.cvtColor(rgb, gray, Imgproc.COLOR_RGB2GRAY)
         val brightness = (Core.mean(gray).`val`[0] / 255.0).coerceIn(0.0, 1.0)
         val signature = mats.mat(); Imgproc.resize(gray, signature, Size(8.0, 8.0), 0.0, 0.0, Imgproc.INTER_AREA)
         val pixels = ByteArray(64); signature.get(0, 0, pixels)
         val scene = pixels.map { (it.toInt() and 255) / 255.0 }
         cancellation.check()
+        val luminance = ByteArray(gray.rows() * gray.cols())
+        gray.get(0, 0, luminance)
+        if (seed != null) {
+            val snapped = PageEdges.snap(seed, luminance, gray.cols(), gray.rows())
+            if (snapped != null && sideEvidence(snapped, luminance, gray.cols(), gray.rows()) != null) {
+                val quality = documentQuality(gray, snapped, mats, cancellation)
+                return Detection(snapped, 0.86, quality.brightness, quality.sharpness, scene, quality.informativeTiles)
+            }
+        }
         val blurred = mats.mat(); Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
         val edges = mats.mat()
         val kernel = mats.keep(Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
         // Only segmentation closes thin ink cuts; edge proposals retain the smaller kernel.
         val segmentationKernel = mats.keep(Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(7.0, 7.0)))
         val hierarchy = mats.mat()
-        // One bounded grayscale copy makes side validation independent of native per-pixel calls.
-        val luminance = ByteArray(gray.rows() * gray.cols()); gray.get(0, 0, luminance)
         var best: Quad? = null
         var confidence = 0.0
         var localContrast: Mat? = null
@@ -552,7 +567,9 @@ class OpenCvProcessor : ImageProcessor {
                     val normalized=normalizeIllumination(gray,mats)
                     localContrast=normalized
                     localPixels=ByteArray(gray.rows()*gray.cols()).also { normalized.get(0,0,it) }
-                    Imgproc.Canny(normalized,edges,6.0,20.0)
+                    // A weak edge in a shadow may only separate after normalization.
+                    // sideEvidence still requires a jump in the uncorrected pixels on every side.
+                    Imgproc.Canny(normalized, edges, 4.0, 12.0)
                 }
                 OutlinePass.LOCAL_THRESHOLD -> Imgproc.threshold(localContrast!!,edges,0.0,255.0,Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
             }
@@ -563,7 +580,7 @@ class OpenCvProcessor : ImageProcessor {
                 Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_NONE)
                 // Cache area once: comparator callbacks otherwise repeatedly cross JNI in clutter.
                 val proposals=contours.map { it to abs(Imgproc.contourArea(it)) }
-                    .filter { it.second >= gray.total()*0.015 && it.second <= gray.total()*0.96 }
+                    .filter { it.second >= gray.total()*0.015 && it.second <= gray.total()*0.995 }
                     .sortedByDescending { it.second }.take(120)
                 for ((contour,area) in proposals) {
                     cancellation.check()
@@ -586,8 +603,13 @@ class OpenCvProcessor : ImageProcessor {
                             val perimeter = Imgproc.arcLength(curve, true)
                             for (tolerance in doubleArrayOf(0.012, 0.022, 0.035)) {
                                 Imgproc.approxPolyDP(curve, approx, perimeter * tolerance, true)
-                                if (approx.total() != 4L) continue
-                                val points = approx.toArray(); poly.fromArray(*points)
+                                val inferred = approx.total() == 5L && proposal === hull
+                                val points = when {
+                                    approx.total() == 4L -> approx.toArray()
+                                    inferred -> PageEdges.completeCorner(approx.toArray()) ?: continue
+                                    else -> continue
+                                }
+                                poly.fromArray(*points)
                                 if (!Imgproc.isContourConvex(poly)) continue
                                 val initial = ordered(points, gray.cols(), gray.rows())
                                 if (!Geometry.valid(initial, 0.015)) continue
@@ -601,6 +623,7 @@ class OpenCvProcessor : ImageProcessor {
                                 if (solidity < 0.86) continue
                                 val edgeQuality = sideEvidence(quad, evidence, gray.cols(), gray.rows(),
                                     if (pass.normalized) localPixels else null) ?: continue
+                                if ((inferred || qArea > 0.96) && edgeQuality < 0.80) continue
                                 val angles = quad.points.indices.map { i ->
                                     val a = quad.points[(i+3)%4]; val b = quad.points[i]; val c = quad.points[(i+1)%4]
                                     val ux = (a.x-b.x)*gray.cols(); val uy = (a.y-b.y)*gray.rows()
@@ -893,7 +916,8 @@ class OpenCvProcessor : ImageProcessor {
             val contrasts=(0 until 32).map { index ->
                 val t=0.10+0.80*(index+0.5)/32; val x=ax+t*dx; val y=ay+t*dy
                 val inside=sample(x+nx*5,y+ny*5) ?: return null
-                val outside=sample(x-nx*5,y-ny*5) ?: return null
+                val outside = sample(x-nx*5, y-ny*5)
+                    ?: sample(x-nx*2, y-ny*2) ?: return null
                 if (normalized==null) abs(inside-outside).toDouble() else {
                     val farInside=sample(x+nx*15,y+ny*15) ?: return null
                     val farOutside=sample(x-nx*15,y-ny*15) ?: return null

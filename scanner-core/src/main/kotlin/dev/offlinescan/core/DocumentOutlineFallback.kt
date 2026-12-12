@@ -1,6 +1,7 @@
 package dev.offlinescan.core
 
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** Select outlines from one analysis stream. Call on a single worker with monotonic timestamps. */
 class DocumentOutlineFallback {
@@ -39,7 +40,8 @@ class DocumentOutlineFallback {
             if (!usable(ai)) return edge
             val reference = ai.corners!!
             val candidate = edge.corners!!
-            if (Geometry.intersectionOverUnion(reference, candidate) < 0.90) return ai
+            val overlap = Geometry.intersectionOverUnion(reference, candidate)
+            if (overlap < 0.80) return ai
             // A rotated page can have two plausible top-left corners. Keep the orientation
             // established by the learned detector when replacing the four positions.
             val points = candidate.points
@@ -50,6 +52,17 @@ class DocumentOutlineFallback {
                     val b = points[(i+offset)%4]
                     (a.x-b.x)*(a.x-b.x) + (a.y-b.y)*(a.y-b.y)
                 }
+            }
+            // A covered corner can pull one prediction inward. Only accept a larger,
+            // stronger outline when the other three corners independently agree.
+            if (overlap < 0.90) {
+                if (edge.confidence < 0.80 || edge.confidence <= ai.confidence ||
+                    Geometry.area(candidate) <= Geometry.area(reference)) return ai
+                val distances = referencePoints.indices.map { i ->
+                    val point = points[(i + first) % 4]
+                    hypot(point.x - referencePoints[i].x, point.y - referencePoints[i].y)
+                }
+                if (distances.count { it <= 0.025 } < 3 || distances.max() > 0.15) return ai
             }
             return if (first == 0) edge else edge.copy(corners = Quad(
                 points[first], points[(first+1)%4], points[(first+2)%4], points[(first+3)%4]))

@@ -97,6 +97,7 @@ class ScannerCamera @JvmOverloads constructor(
         var bestQuality: CaptureQualityPolicy.Sample? = null
         var bestDetection: Detection? = null
         var shotCount = 0
+        val focusEvidence = if (automatic) FocusEvidence(reference) else null
         var focusSucceeded: Boolean? = null
         var manualQualityWarning = false
         @Volatile var cancelled = false
@@ -252,6 +253,7 @@ class ScannerCamera @JvmOverloads constructor(
                         latestAnalysisSignature = detection.sceneSignature.toList()
                         latestDetection = detection
                         latestDetectionTime = SystemClock.elapsedRealtime()
+                        pendingCapture?.focusEvidence?.observe(detection, latestDetectionTime)
                         onAnalysis(outlineTracker.update(detection, SystemClock.elapsedRealtime(), epoch))
                         // Automatic shutter and scene snapshots use the raw detector output.
                         if (!closed.get() && active.get() && generation.get() == epoch && autoCaptureEnabled &&
@@ -336,6 +338,13 @@ class ScannerCamera @JvmOverloads constructor(
             completeFocus(pending, finished, focusSucceeded, ready)
         }
         mainHandler.postAtTime(timeout, pending, SystemClock.uptimeMillis() + 1500)
+        // Some camera providers never complete metering. When fresh, detailed frames
+        // stayed sharp, let the two original stills decide instead of waiting out the timer.
+        pending.focusEvidence?.let { evidence ->
+            mainHandler.postAtTime({
+                if (evidence.ready(SystemClock.elapsedRealtime())) finish()
+            }, pending, SystemClock.uptimeMillis() + 650)
+        }
         try {
             val point = previewView.meteringPointFactory.createPoint(x, y)
             val action = FocusMeteringAction.Builder(point).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
@@ -347,9 +356,11 @@ class ScannerCamera @JvmOverloads constructor(
 
     private fun completeFocus(pending: PendingCapture, finished: AtomicBoolean, succeeded: Boolean?, ready: (Boolean?) -> Unit) {
         if (!finished.compareAndSet(false, true) || !captureCurrent(pending)) return
+        mainHandler.removeCallbacksAndMessages(pending)
+        val settled = succeeded != false && pending.focusEvidence?.ready(SystemClock.elapsedRealtime()) == true
         mainHandler.postAtTime({
             if (captureCurrent(pending)) ready(succeeded) else discardCapture(pending)
-        }, pending, SystemClock.uptimeMillis() + 250)
+        }, pending, SystemClock.uptimeMillis() + if (settled) 80 else 250)
     }
 
     private fun stillQuality(file: File, detection: Detection, quad: Quad, cancel: Cancellation): DocumentQuality {

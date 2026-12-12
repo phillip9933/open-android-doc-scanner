@@ -68,7 +68,21 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
     }
 
     /** Uses the same upright coordinate convention and resource bounds as Standard. */
-    fun detect(source: File, config: ScanConfig, cancellation: Cancellation = NeverCancelled): Detection {
+    fun detect(source: File, config: ScanConfig, cancellation: Cancellation = NeverCancelled): Detection =
+        withUpright(source, config, cancellation) { detectBitmap(it, cancellation) }
+
+    /** Match the Compose document path. Photo mode keeps its original selection policy. */
+    @androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)
+    fun detectDocument(source: File, config: ScanConfig, cancellation: Cancellation): Detection =
+        withUpright(source, config, cancellation) { upright ->
+            val ai = detectBitmap(upright, cancellation)
+            DocumentOutlineFallback.refineStill(ai) {
+                quality.detectStillBitmap(upright, ai.corners, cancellation)
+            }
+        }
+
+    private inline fun withUpright(source: File, config: ScanConfig, cancellation: Cancellation,
+                                   detect: (Bitmap) -> Detection): Detection {
         cancellation.check()
         val (width, height) = quality.inspect(source, config)
         var sample = 1
@@ -81,7 +95,7 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
             cancellation.check()
             val matrix = uprightExifMatrix(source)
             upright = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-            return detectBitmap(upright, cancellation)
+            return detect(upright)
         } finally {
             upright?.takeIf { it !== decoded }?.recycle()
             decoded.recycle()
