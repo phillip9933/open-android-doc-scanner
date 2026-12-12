@@ -7,9 +7,12 @@ import kotlin.math.*
 internal object LineSkew {
     fun estimate(width: Int, height: Int, dark: BooleanArray, cancellation: Cancellation): Float {
         require(width > 0 && height > 0 && dark.size == width * height)
-        val points = dark.indices.filter { dark[it] }
+        val count = dark.count { it }
         // Empty, nearly blank and mostly filled rectangles are not reliable text lines.
-        if (points.size < 20 || points.size > dark.size * 0.6) return 0f
+        if (count < 20 || count > dark.size * 0.6) return 0f
+        val points = IntArray(count)
+        var next = 0
+        for (index in dark.indices) if (dark[index]) points[next++] = index
         val span = ceil(hypot(width.toDouble(), height.toDouble())).toInt() + 4
         fun score(angle: Int): Double {
             cancellation.check()
@@ -27,6 +30,7 @@ internal object LineSkew {
         val baseline = score(0)
         var best = baseline; var angle = 0
         for (candidate in -12..12) {
+            if (candidate == 0) continue
             val value = score(candidate)
             if (value > best) { best = value; angle = candidate }
         }

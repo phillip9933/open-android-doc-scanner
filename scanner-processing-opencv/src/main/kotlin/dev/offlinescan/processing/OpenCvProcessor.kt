@@ -128,10 +128,36 @@ class OpenCvProcessor : ImageProcessor {
         checked.check()
         if (format == ExportFormat.PDF) fail(ErrorCode.EXPORT, "Render pages as JPEG or PNG before PDF assembly")
         if (source.canonicalFile == destination.canonicalFile) fail(ErrorCode.STORAGE, "Output must not overwrite the original")
+        val (bitmap, page) = renderPage(source, edits, config, checked)
+        try {
+            val temporary = File.createTempFile(".scan-render-", ".tmp", destination.absoluteFile.parentFile)
+            try {
+                temporary.outputStream().use { out ->
+                    if (!bitmap.compress(if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, config.jpegQuality, out)) {
+                        fail(ErrorCode.EXPORT, "Image encoder failed")
+                    }
+                }
+                checked.check()
+                Files.move(temporary.toPath(), destination.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+            page
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /** The caller owns the returned bitmap. Uses the same pixels and limits as file export. */
+    @androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)
+    fun renderPreview(source: File, edits: Edits, config: ScanConfig, cancellation: Cancellation): Bitmap =
+        nativeWork(cancellation) { checked -> renderPage(source, edits, config, checked).first }
+
+    private fun renderPage(source: File, edits: Edits, config: ScanConfig, checked: Cancellation): Pair<Bitmap, ExportedPage> {
         Geometry.requireValid(edits.corners)
         val info = metadata(source, config)
         Mats().use { mats ->
-            val automatic=if(edits.preset==Preset.AUTO) recommendEnhancement(source,edits.corners,config,checked) else null
             // Small maxOutputDimension values are used for previews. Decode at up to 2x their
             // edge for crop headroom; full-size exports decode to their requested edge.
             val decodeEdge = if (config.maxOutputDimension <= PREVIEW_EDGE) {
@@ -144,6 +170,7 @@ class OpenCvProcessor : ImageProcessor {
             checked.check()
             val warped = perspective(upright, edits.corners, config.maxOutputDimension, renderPixelLimit, mats)
             if (warped !== upright) upright.release()
+            val automatic = if (edits.preset == Preset.AUTO) AutoEnhancement.recommend(warped, checked) else null
             val rotated = when (Math.floorMod(edits.rotationQuarterTurns, 4)) {
                 1 -> mats.mat().also { Core.rotate(warped, it, Core.ROTATE_90_CLOCKWISE) }
                 2 -> mats.mat().also { Core.rotate(warped, it, Core.ROTATE_180) }
@@ -154,31 +181,20 @@ class OpenCvProcessor : ImageProcessor {
             checked.check()
             val result = enhance(rotated, edits, mats, checked, automatic)
             if (result !== rotated) rotated.release()
-            var bitmap: Bitmap? = null
+            checked.check()
+            val bitmap = Bitmap.createBitmap(result.cols(), result.rows(), Bitmap.Config.ARGB_8888)
             try {
-                checked.check()
-                bitmap = Bitmap.createBitmap(result.cols(), result.rows(), Bitmap.Config.ARGB_8888)
                 Utils.matToBitmap(result, bitmap)
                 checked.check()
-                val temporary = File.createTempFile(".scan-render-", ".tmp", destination.absoluteFile.parentFile)
-                try {
-                    temporary.outputStream().use { out ->
-                        if (!bitmap.compress(if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, config.jpegQuality, out)) {
-                            fail(ErrorCode.EXPORT, "Image encoder failed")
-                        }
-                    }
-                    checked.check()
-                    Files.move(temporary.toPath(), destination.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } finally {
-                    temporary.delete()
-                }
                 val sourceLimited = info.width.toLong() * info.height > decodePixelLimit || maxOf(info.width, info.height) > decodeEdge
                 val outputLimited = maxOf(bitmap.width, bitmap.height) >= config.maxOutputDimension ||
                     bitmap.width.toLong() * bitmap.height >= (renderPixelLimit * .995).toLong()
-                ExportedPage(bitmap.width, bitmap.height,
+                return bitmap to ExportedPage(bitmap.width, bitmap.height,
                     if (sourceLimited || outputLimited) listOf("Image resolution was limited by the preview or output size setting.") else emptyList())
-            } finally { bitmap?.recycle() }
+            } catch (failure: Throwable) {
+                bitmap.recycle()
+                throw failure
+            }
         }
     }
 
@@ -406,7 +422,7 @@ class OpenCvProcessor : ImageProcessor {
         Imgproc.GaussianBlur(paper,paper,Size(0.0,0.0),1.2)
         preserveColoredMarks(paper)
         val background=mats.mat(); Imgproc.resize(paper,background,input.size(),0.0,0.0,Imgproc.INTER_LINEAR)
-        val result=mats.keep(input.clone()); val row=ByteArray(input.cols()*3); val levels=ByteArray(row.size)
+        val result=mats.mat().apply { create(input.rows(), input.cols(), input.type()) }; val row=ByteArray(input.cols()*3); val levels=ByteArray(row.size)
         val corrected=DoubleArray(3)
         for(y in 0 until input.rows()) {
             if(y%32==0) cancellation.check()
@@ -421,7 +437,8 @@ class OpenCvProcessor : ImageProcessor {
                 }
                 val luminance=corrected[0]*.299+corrected[1]*.587+corrected[2]*.114
                 val deficit=(252.0-luminance).coerceAtLeast(0.0)
-                val chroma=corrected.maxOrNull()!!-corrected.minOrNull()!!
+                val chroma = maxOf(corrected[0], corrected[1], corrected[2]) -
+                    minOf(corrected[0], corrected[1], corrected[2])
                 val neutralWeight=((24.0-chroma)/12.0).coerceIn(0.0,1.0)
                 // A smaller paper neighborhood follows edge shadows and broad stains.
                 // Smoothly suppress only near-paper neutral marks, fading out before
@@ -517,7 +534,7 @@ class OpenCvProcessor : ImageProcessor {
                 }
                 OutlinePass.COLOR_PANEL -> {
                     if (panel == null) continue
-                    val channel = panelColorChannel(rgb, panel, mats) ?: break
+                    val channel = panelColorChannel(rgb, panel, mats) ?: continue
                     evidence = ByteArray(luminance.size).also { channel.get(0, 0, it) }
                     Imgproc.GaussianBlur(channel, channel, Size(5.0, 5.0), 0.0)
                     Imgproc.threshold(channel, edges, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
@@ -609,7 +626,12 @@ class OpenCvProcessor : ImageProcessor {
                                     // A panel that runs to the card edges shares part of its outline.
                                     // A larger rectangle surrounding the whole card could be the desk.
                                     if (panel == null || score < .75 || qArea <= Geometry.area(panel)*1.15 ||
-                                        qArea <= Geometry.area(previous ?: panel) || !continuesPanel(quad, panel)) continue
+                                        qArea <= Geometry.area(previous ?: panel)) continue
+                                    // A neutral number field may sit entirely inside colored stock.
+                                    // Only expand it on independent, uniform-backdrop evidence.
+                                    if (!continuesPanel(quad, panel) &&
+                                        !(pass == OutlinePass.COLOR_BACKDROP && encloses(quad, panel) &&
+                                            cardWithInsetField(quad, panel, gray.cols(), gray.rows()))) continue
                                     confidence = score
                                     best = quad
                                     recoveredPanel = true
@@ -637,6 +659,28 @@ class OpenCvProcessor : ImageProcessor {
     private enum class OutlinePass(val segmented: Boolean = false, val normalized: Boolean = false) {
         EDGES, FAINT_EDGES, SATURATION, COLOR_PANEL(segmented = true), COLOR_BACKDROP(segmented = true), THRESHOLD(segmented = true),
         LOCAL_EDGES(normalized = true), LOCAL_THRESHOLD(segmented = true, normalized = true)
+    }
+
+    private fun cardWithInsetField(outer: Quad, field: Quad, width: Int, height: Int): Boolean {
+        fun side(q: Quad, i: Int): Double {
+            val a = q.points[i]
+            val b = q.points[(i + 1) % 4]
+            return hypot((a.x - b.x) * width, (a.y - b.y) * height)
+        }
+        val long = if (side(outer, 0) > side(outer, 1)) 0 else 1
+        val short = 1 - long
+        if (side(outer, long) / side(outer, short) !in 1.35..1.85) return false
+        for (i in 0..3) {
+            val fraction = side(field, i) / side(outer, i)
+            if (fraction !in (if (i % 2 == long) 0.65..0.95 else 0.1..0.4)) return false
+            val a = outer.points[i]
+            val b = outer.points[(i + 1) % 4]
+            val c = field.points[i]
+            val d = field.points[(i + 1) % 4]
+            val cross = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x)
+            if (abs(cross) * width * height > 0.15 * side(outer, i) * side(field, i)) return false
+        }
+        return true
     }
 
     private fun continuesPanel(outer: Quad, panel: Quad): Boolean {

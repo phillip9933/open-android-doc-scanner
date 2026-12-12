@@ -36,6 +36,7 @@ import dev.offlinescan.core.Point
 import dev.offlinescan.core.ScanConfig
 import dev.offlinescan.core.ScanMode
 import dev.offlinescan.core.ScanError
+import dev.offlinescan.processing.DocumentQuality
 import dev.offlinescan.processing.OpenCvProcessor
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -220,7 +221,7 @@ class ScannerCamera @JvmOverloads constructor(
                 val crop = frame.cropRect
                 val cropped = Bitmap.createBitmap(raw, crop.left, crop.top, crop.width(), crop.height())
                 try {
-                    bitmap = if (frame.imageInfo.rotationDegrees == 0) cropped.copy(Bitmap.Config.ARGB_8888, false)
+                    bitmap = if (frame.imageInfo.rotationDegrees == 0) cropped
                     else Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height,
                         Matrix().apply { postRotate(frame.imageInfo.rotationDegrees.toFloat()) }, false)
                 } finally { if (cropped !== raw && cropped !== bitmap) cropped.recycle() }
@@ -288,7 +289,10 @@ class ScannerCamera @JvmOverloads constructor(
         if (closed.get() || imageCapture == null || !active.get()) {
             report("Camera is not ready for capture"); return@onMain
         }
-        if (!gate.captureStarted(latestAnalysisSignature)) return@onMain
+        if (!gate.captureStarted(latestAnalysisSignature)) {
+            onRejected("A capture is already in progress")
+            return@onMain
+        }
         val staging: File
         try {
             if (destination.exists()) throw IllegalArgumentException("Capture destination already exists")
@@ -326,12 +330,12 @@ class ScannerCamera @JvmOverloads constructor(
         val x = focusPoint?.x?.toFloat() ?: previewView.width / 2f
         val y = focusPoint?.y?.toFloat() ?: previewView.height / 2f
         val finished = AtomicBoolean(false)
+        val timeout = Runnable { completeFocus(pending, finished, null, ready) }
         fun finish(focusSucceeded: Boolean? = null) {
-            if (finished.compareAndSet(false, true)) mainHandler.postDelayed({
-                if (captureCurrent(pending)) ready(focusSucceeded) else discardCapture(pending)
-            }, 250)
+            mainHandler.removeCallbacks(timeout)
+            completeFocus(pending, finished, focusSucceeded, ready)
         }
-        mainHandler.postDelayed({ finish() }, 1500)
+        mainHandler.postAtTime(timeout, pending, SystemClock.uptimeMillis() + 1500)
         try {
             val point = previewView.meteringPointFactory.createPoint(x, y)
             val action = FocusMeteringAction.Builder(point).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
@@ -339,6 +343,22 @@ class ScannerCamera @JvmOverloads constructor(
             val focus = bound.cameraControl.startFocusAndMetering(action)
             focus.addListener({ finish(try { focus.get().isFocusSuccessful } catch (_: Exception) { null }) }, mainExecutor)
         } catch (_: Exception) { finish() }
+    }
+
+    private fun completeFocus(pending: PendingCapture, finished: AtomicBoolean, succeeded: Boolean?, ready: (Boolean?) -> Unit) {
+        if (!finished.compareAndSet(false, true) || !captureCurrent(pending)) return
+        mainHandler.postAtTime({
+            if (captureCurrent(pending)) ready(succeeded) else discardCapture(pending)
+        }, pending, SystemClock.uptimeMillis() + 250)
+    }
+
+    private fun stillQuality(file: File, detection: Detection, quad: Quad, cancel: Cancellation): DocumentQuality {
+        val tiles = detection.documentDetailTiles
+        if (quad == detection.corners && tiles != null && tiles in 0..9 &&
+            detection.sharpness.isFinite() && detection.sharpness >= 0 && detection.brightness in 0.0..1.0) {
+            return DocumentQuality(detection.sharpness, detection.brightness, tiles)
+        }
+        return processor.assessQuality(file, quad, config, cancel)
     }
 
     private fun takeCandidate(pending: PendingCapture, file: File) {
@@ -367,7 +387,7 @@ class ScannerCamera @JvmOverloads constructor(
                                             detected.sceneSignature.size == reference.sceneSignature.size &&
                                             detected.sceneSignature.zip(reference.sceneSignature).map { (a,b) -> kotlin.math.abs(a-b) }.average() < 0.12
                                         if (quad != null && Geometry.valid(quad, 0.03)) {
-                                            val measured = processor.assessQuality(file, quad, config, cancel)
+                                            val measured = stillQuality(file, detected, quad, cancel)
                                             quality = CaptureQualityPolicy.Sample(measured.sharpness, measured.brightness,
                                                 measured.informativeTiles, sameDocument)
                                         }
@@ -387,7 +407,7 @@ class ScannerCamera @JvmOverloads constructor(
                                             // Preview corners are a useful fallback when blur itself prevents still detection.
                                             val quad = detectedQuad ?: reference?.corners?.takeIf { Geometry.valid(it, 0.03) }
                                             if (quad != null) {
-                                                val measured = processor.assessQuality(file, quad, config, cancel)
+                                                val measured = stillQuality(file, detected, quad, cancel)
                                                 quality = CaptureQualityPolicy.Sample(measured.sharpness, measured.brightness,
                                                     measured.informativeTiles, detectedQuad != null || referenceComparable)
                                             }
@@ -443,21 +463,25 @@ class ScannerCamera @JvmOverloads constructor(
         try {
             worker.execute {
                 try {
-                    synchronized(captureLock) {
-                        if (!captureCurrent(pending)) { discardCapture(pending); return@execute }
-                        CaptureFiles.commit(pending.bestFile!!, pending.destination)
+                    if (!captureCurrent(pending)) { discardCapture(pending); return@execute }
+                    // Never hold the lifecycle lock across a move. Cancellation may
+                    // remove staging first, or win just after a successful move.
+                    CaptureFiles.commit(requireNotNull(pending.bestFile), pending.destination)
+                    val current = synchronized(captureLock) {
                         pending.published = true
-                        pending.files.forEach { it.delete() }
+                        captureCurrent(pending)
                     }
-                    mainExecutor.execute {
+                    if (!current) { discardCapture(pending); return@execute }
+                    pending.files.forEach { it.delete() }
+                    mainExecutor.execute deliver@{
                         synchronized(captureLock) {
-                            if (!captureCurrent(pending)) { discardCapture(pending); return@execute }
+                            if (!captureCurrent(pending)) { discardCapture(pending); return@deliver }
                             pending.delivered = true
                             pendingCapture = null
                             gate.captureFinished(true)
-                            if (pending.manualQualityWarning) pending.onQualityWarning()
-                            pending.onSaved(pending.destination, pending.bestDetection)
                         }
+                        if (pending.manualQualityWarning) pending.onQualityWarning()
+                        pending.onSaved(pending.destination, pending.bestDetection)
                     }
                 } catch (error: Exception) { captureFailure(pending,"Unable to save the capture",error,ErrorCode.STORAGE,allowBest=false) }
             }
@@ -541,9 +565,13 @@ class ScannerCamera @JvmOverloads constructor(
         }
     }
     private fun discardCapture(pending: PendingCapture) = synchronized(captureLock) {
+        mainHandler.removeCallbacksAndMessages(pending)
         pending.cancelled = true
         pending.files.forEach { it.delete() }
-        if (pending.published && !pending.delivered) pending.destination.delete()
+        if (pending.published && !pending.delivered) {
+            pending.published = false
+            pending.destination.delete()
+        }
         if (pendingCapture === pending) { pendingCapture = null; gate.captureFinished(false) }
     }
     private fun unbindOwnedCases() {

@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
@@ -49,8 +50,18 @@ object ProviderTransfers {
                             val buffer = ByteArray(32 * 1024)
                             var remaining = maxBytes
                             while (true) {
-                                awaitReady(fd, pipe, OsConstants.POLLIN, checkActive)
-                                val count = input.read(buffer)
+                                checkActive()
+                                // Keep AssetFileDescriptor's range semantics for file slices.
+                                val count = if (pipe && asset.declaredLength < 0) {
+                                    val read = pipeIo(fd, OsConstants.POLLIN, checkActive) {
+                                        Os.read(fd, buffer, 0, buffer.size)
+                                    }
+                                    if (read == 0) {
+                                        asset.parcelFileDescriptor.checkError()
+                                        break
+                                    }
+                                    read
+                                } else input.read(buffer)
                                 if (count < 0) break
                                 remaining -= count
                                 if (remaining < 0) {
@@ -83,8 +94,8 @@ object ProviderTransfers {
                         checkActive()
                         val count = input.read(buffer)
                         if (count < 0) break
-                        awaitReady(fd, pipe, OsConstants.POLLOUT, checkActive)
-                        output.write(buffer, 0, count)
+                        if (pipe) writePipe(fd, buffer, count, checkActive)
+                        else output.write(buffer, 0, count)
                     }
                 }
                 checkActive()
@@ -141,7 +152,7 @@ object ProviderTransfers {
     private fun boundedExecutor() =
         ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue<Runnable>())
 
-    private fun configurePipe(fd: FileDescriptor): Boolean {
+    internal fun configurePipe(fd: FileDescriptor): Boolean {
         val mode = Os.fstat(fd).st_mode
         val pipe = OsConstants.S_ISFIFO(mode) || OsConstants.S_ISSOCK(mode)
         if (pipe && Build.VERSION.SDK_INT >= 30) {
@@ -151,14 +162,35 @@ object ProviderTransfers {
         return pipe
     }
 
-    private fun awaitReady(fd: FileDescriptor, pipe: Boolean, events: Int, checkActive: () -> Unit) {
-        checkActive()
-        if (!pipe) return
+    internal fun writePipe(fd: FileDescriptor, bytes: ByteArray, count: Int, checkActive: () -> Unit) {
+        var offset = 0
+        while (offset < count) {
+            val written = pipeIo(fd, OsConstants.POLLOUT, checkActive) {
+                Os.write(fd, bytes, offset, count - offset)
+            }
+            if (written <= 0) throw IOException("File provider stopped accepting data")
+            offset += written
+        }
+    }
+
+    // Readiness can change between poll and I/O. Retry only transient errors,
+    // checking the transfer's cancellation flag even during sustained backpressure.
+    private inline fun pipeIo(fd: FileDescriptor, events: Int, checkActive: () -> Unit, io: () -> Int): Int {
         val watch = arrayOf(StructPollfd().apply {
             this.fd = fd
             this.events = events.toShort()
         })
-        while (Os.poll(watch, 150) == 0) checkActive()
-        checkActive()
+        while (true) {
+            checkActive()
+            try {
+                if (Os.poll(watch, 150) == 0) continue
+                checkActive()
+                return io()
+            } catch (error: ErrnoException) {
+                if (error.errno != OsConstants.EINTR && error.errno != OsConstants.EAGAIN) {
+                    throw IOException("File provider transfer failed", error)
+                }
+            }
+        }
     }
 }

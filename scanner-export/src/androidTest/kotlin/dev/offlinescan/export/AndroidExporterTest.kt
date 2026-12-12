@@ -21,6 +21,15 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidExporterTest {
+    @Test fun documentNamesRejectHiddenReservedAndMisleadingFiles() {
+        for (name in listOf(".hidden", " AUX.txt", "lpt9", "COM1.backup", "scan\u007f", "scan\u202Ejpg")) {
+            assertFalse(name, isValidDocumentName(name))
+        }
+        for (name in listOf("領収書 2026", "Scan.02", "COM10", "Consultation")) {
+            assertTrue(name, isValidDocumentName(name))
+        }
+    }
+
     @Test fun pdfKeepsConfiguredResolutionAsPageCountGrows() {
         val root=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"pdf-resolution-${System.nanoTime()}").apply { mkdirs() }
         try {
@@ -31,6 +40,12 @@ class AndroidExporterTest {
             val three=one + listOf(one[0].copy(id="two"),one[0].copy(id="three"))
             val exporter=AndroidExporter(processor)
             val single=exporter.export(one,File(root,"single"),ExportFormat.PDF,config)
+            val pdfText = single.files.single().readText(Charsets.ISO_8859_1)
+            val header = requireNotNull(Regex("""/Length (\d+) >>\nstream\n""").find(pdfText))
+            val start = header.range.last + 1
+            val end = start + header.groupValues[1].toInt()
+            assertTrue(pdfText.startsWith("q\n", start))
+            assertTrue(pdfText.startsWith("\nendstream", end))
             val multi=exporter.export(three,File(root,"multi"),ExportFormat.PDF,config)
             assertEquals(listOf(4096),processor.outputLimits.take(1))
             assertEquals(listOf(4096,4096,4096,4096),processor.outputLimits)

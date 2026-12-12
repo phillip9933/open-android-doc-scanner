@@ -93,7 +93,8 @@ class TesseractTextRecognizer(private val dataDirectory: File) : TextRecognizer 
                         cancellation.check()
                         val word = iterator.getUTF8Text(level).orEmpty()
                         if (word.isNotBlank()) {
-                            val rawBox = iterator.getBoundingBox(level)
+                            val rawBox = iterator.getBoundingBox(level) ?: continue
+                            if (rawBox.size != 4) continue
                             val box = prepared?.bounds(rawBox) ?: rawBox
                             val scaled = scaleOcrBounds(box, bitmap.width, bitmap.height, area.width(), area.height())
                             words += OcrWord(word, area.left + scaled[0], area.top + scaled[1],

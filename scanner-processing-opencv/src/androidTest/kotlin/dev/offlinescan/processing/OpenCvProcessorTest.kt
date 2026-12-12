@@ -30,6 +30,27 @@ class OpenCvProcessorTest {
     @Before fun setup() { directory = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "processor-${System.nanoTime()}").apply { mkdirs() } }
     @After fun cleanup() { directory.deleteRecursively() }
 
+    @Test fun memoryPreviewMatchesLosslessRenderAndPropagatesCancellation() {
+        val source = cornerFixture("preview.png", Bitmap.CompressFormat.PNG)
+        val config = ScanConfig(maxOutputDimension = 512)
+        val edits = Edits(preset = Preset.AUTO, rotationQuarterTurns = 1)
+        val output = File(directory, "export.png")
+        processor.render(source, edits, output, ExportFormat.PNG, config)
+        val exported = requireNotNull(BitmapFactory.decodeFile(output.absolutePath))
+        val preview = processor.renderPreview(source, edits, config, NeverCancelled)
+        try {
+            assertTrue(exported.sameAs(preview))
+        } finally {
+            exported.recycle()
+            preview.recycle()
+        }
+        try {
+            processor.renderPreview(source, edits, config, Cancellation { throw CancellationException() })
+            fail("Cancelled preview returned an image")
+        } catch (_: CancellationException) { }
+        assertEquals(setOf(source, output), directory.listFiles()!!.toSet())
+    }
+
     @Test fun uniformImageIsNotInventedAsDocument() {
         val bitmap = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
         try {

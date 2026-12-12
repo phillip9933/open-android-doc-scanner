@@ -11,7 +11,7 @@ import re
 import subprocess
 import zipfile
 
-from audit_release import NETWORK_PERMISSIONS, ORT_INITIALIZER, apk_permissions, manifest_names
+from audit_release import NETWORK_PERMISSIONS, apk_permissions, has_onnx_telemetry
 
 root = Path(__file__).resolve().parents[1]
 version = re.search(r'allprojects\s*\{[^}]*version\s*=\s*"([^"]+)"', (root/'build.gradle.kts').read_text()).group(1)
@@ -52,9 +52,11 @@ for flavor in ('plain', 'ocr', 'online'):
     # Only the online host declares its own network permissions.
     requested = sorted(NETWORK_PERMISSIONS) if flavor == 'online' else []
     declarations = ''.join(f'<uses-permission android:name="{name}" />' for name in requested)
+    activity = ('<activity android:name="example.NativeSmoke" android:exported="true" />'
+                if flavor == 'ocr' else '')
     (module/'src/main/AndroidManifest.xml').write_text(
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' +
-        declarations + '<application android:label="Scanner consumer" /></manifest>')
+        declarations + '<application android:label="Scanner consumer">' + activity + '</application></manifest>')
     deps='implementation("dev.offlinescan:scanner-ui-compose:'+version+'"); implementation("dev.offlinescan:scanner-processing-opencv:'+version+'")'
     if flavor=='ocr': deps+='; implementation("dev.offlinescan:scanner-ocr-tesseract:'+version+'")'
     (module/'build.gradle.kts').write_text('''plugins { id("com.android.application"); kotlin("android") }
@@ -62,11 +64,34 @@ android { namespace="example.'''+flavor+'''"; compileSdk=36
  defaultConfig { applicationId="example.scanner.'''+flavor+'''"; minSdk=26; targetSdk=36 }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget="17" }
+ buildTypes.getByName("release") {
+     isMinifyEnabled = true
+     proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+ }
 }
 dependencies { '''+deps+' }\n')
     code='package example\nimport dev.offlinescan.core.*\nimport dev.offlinescan.processing.OpenCvProcessor\nclass Consumer { val processor = OpenCvProcessor(); val config = ScanConfig() }\n'
     if flavor=='ocr':
-        code+='''fun recognize(file: java.io.File, models: java.io.File): OcrPage =
+        code+='''class NativeSmoke : android.app.Activity() {
+    override fun onCreate(state: android.os.Bundle?) {
+        super.onCreate(state)
+        val page = android.graphics.Bitmap.createBitmap(320, 320, android.graphics.Bitmap.Config.ARGB_8888)
+        page.eraseColor(android.graphics.Color.WHITE)
+        OpenCvProcessor().detectBitmap(page)
+        dev.offlinescan.processing.LearnedDocumentDetector(this).use { it.detectBitmap(page) }
+        val api = com.googlecode.tesseract.android.TessBaseAPI()
+        try {
+            check(api.version.isNotBlank())
+            checkNotNull(com.googlecode.leptonica.android.ReadFile.readBitmap(page)).recycle()
+        } finally {
+            api.recycle()
+            page.recycle()
+        }
+        android.util.Log.i("ScannerNativeSmoke", "Native smoke passed")
+        finish()
+    }
+}
+fun recognize(file: java.io.File, models: java.io.File): OcrPage =
  dev.offlinescan.ocr.TesseractTextRecognizer(models).recognize(file, "front",
  OcrConfig(languages=listOf("eng", "jpn"), layout=OcrLayout.SPARSE), NeverCancelled)
 fun fields(file: java.io.File, models: java.io.File): List<OcrFieldResult> =
@@ -75,21 +100,29 @@ fun fields(file: java.io.File, models: java.io.File): List<OcrFieldResult> =
  region=OcrRegion(0.1,0.1,0.8,0.3),characterWhitelist="0123456789",straightenLine=true))))
 '''
     (source/'Consumer.kt').write_text(code)
-subprocess.run([str(root/'gradlew'),'-p',str(work),':plain:assembleDebug',':ocr:assembleDebug',':online:assembleDebug','--console=plain'],check=True)
+subprocess.run([str(root/'gradlew'),'-p',str(work),':plain:assembleDebug',':ocr:assembleDebug',':online:assembleDebug',':ocr:assembleRelease','--max-workers=3','--console=plain'],check=True)
+# Verify release shrinking kept the names looked up by native code.
+mapping = (work/'ocr/build/outputs/mapping/release/mapping.txt').read_text()
+for binding in ('ai.onnxruntime.OrtEnvironment', 'org.opencv.core.Mat',
+                'com.googlecode.tesseract.android.TessBaseAPI', 'com.googlecode.leptonica.android.ReadFile'):
+    assert f'{binding} -> {binding}:' in mapping, binding
+assert ' -> onProgressValues' in mapping, 'Tesseract progress callback was renamed or removed'
 report={'sdk_version':version,'archive_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'consumers':{}}
-for flavor in ('plain', 'ocr', 'online'):
-    apk=work/flavor/f'build/outputs/apk/debug/{flavor}-debug.apk'
+for label in ('plain', 'ocr', 'online', 'ocr-release'):
+    flavor = label.split('-')[0]
+    apk = (work/'ocr/build/outputs/apk/release/ocr-release-unsigned.apk' if label == 'ocr-release'
+           else work/flavor/f'build/outputs/apk/debug/{flavor}-debug.apk')
     with zipfile.ZipFile(apk) as z:
         manifest = z.read('AndroidManifest.xml')
         permissions = apk_permissions(manifest)
         expected = NETWORK_PERMISSIONS if flavor == 'online' else set()
         assert NETWORK_PERMISSIONS.intersection(permissions) == expected, (flavor, permissions)
-        assert ORT_INITIALIZER not in manifest_names(manifest, 'provider'), flavor
+        assert not has_onnx_telemetry(manifest), label
         names=z.namelist()
         native=[n for n in names if n.startswith('lib/') and n.endswith('.so')]
         ocr_libs=[n for n in native if n.endswith('/libtesseract.so')]
         assert bool(ocr_libs)==(flavor=='ocr'), (flavor,ocr_libs)
         assert not any(n.endswith('.traineddata') for n in names), 'Models must remain host-owned'
-        report['consumers'][flavor]={'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'native_libraries':native,'models_bundled':False,'ocr_bundled':bool(ocr_libs),'permissions':permissions}
+        report['consumers'][label]={'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'native_libraries':native,'models_bundled':False,'ocr_bundled':bool(ocr_libs),'permissions':permissions}
 (root/'evidence/ocr-consumer-validation.json').write_text(json.dumps(report,indent=2)+'\n')
 print('Plain, OCR and online hosts passed network, telemetry, native library and model checks.')

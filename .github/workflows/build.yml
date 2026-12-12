@@ -33,7 +33,7 @@ jobs:
       - name: Prepare pinned OCR models for test apps
         run: python3 tools/prepare_ocr_test_models.py
       - name: Build, JVM tests and lint
-        run: ./gradlew :scanner-core:test :scanner-ocr-tesseract:testDebugUnitTest :scanner-ocr-tesseract:assembleRelease :scanner-ocr-tesseract:assembleDebugAndroidTest :scanner-camera:testDebugUnitTest :scanner-sample:assembleDebug :scanner-processing-opencv:assembleDebugAndroidTest :scanner-export:assembleDebugAndroidTest :scanner-sample:assembleDebugAndroidTest lint --console=plain
+        run: ./gradlew :scanner-core:test :scanner-ocr-tesseract:testDebugUnitTest :scanner-ocr-tesseract:assembleRelease :scanner-ocr-tesseract:assembleDebugAndroidTest :scanner-camera:testDebugUnitTest :scanner-sample:assembleDebug :scanner-processing-opencv:assembleDebugAndroidTest :scanner-export:assembleDebugAndroidTest :scanner-ui-compose:assembleDebugAndroidTest :scanner-sample:assembleDebugAndroidTest lint --console=plain
       - name: Collect dependency evidence
         run: |
           ./gradlew :scanner-sample:writeDependencyInventory --console=plain

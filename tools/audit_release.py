@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import re
 import struct
@@ -174,6 +173,11 @@ NETWORK_PERMISSIONS = {"android.permission.INTERNET", "android.permission.ACCESS
 ORT_INITIALIZER = "ai.onnxruntime.TelemetryInitializer"
 
 
+def has_onnx_telemetry(data: bytes) -> bool:
+    # Check both direct providers and AndroidX Startup registrations.
+    return any(ORT_INITIALIZER in manifest_names(data, tag) for tag in ("provider", "meta-data"))
+
+
 def apk_permissions(data: bytes) -> list[str]:
     return manifest_names(data, "uses-permission")
 
@@ -249,64 +253,6 @@ def xml_permissions(data: bytes) -> list[str]:
     manifest = ET.fromstring(data)
     return sorted({node.attrib[ANDROID_NAME] for node in manifest
                    if node.tag.startswith("uses-permission") and ANDROID_NAME in node.attrib})
-
-
-def inspect_aar(aar: Path, root: Path) -> dict:
-    notices_dir = root / "third-party" / "opencv-aar-notices"
-    notices_dir.mkdir(parents=True, exist_ok=True)
-    notices, inspected_archives, native = [], [], []
-
-    def visit(archive: zipfile.ZipFile, chain: str = "", depth: int = 0) -> None:
-        inspected_archives.append({"archive": chain or aar.name, "entry_count": len(archive.infolist())})
-        for entry in archive.infolist():
-            if entry.is_dir():
-                continue
-            path = PurePosixPath(entry.filename)
-            if path.is_absolute() or ".." in path.parts or "\\" in entry.filename or ":" in entry.filename:
-                raise ValueError(f"Unsafe AAR entry path: {entry.filename}")
-            source_name = f"{chain}!/{entry.filename}" if chain else entry.filename
-            if NOTICE_NAME.search(path.name):
-                content = archive.read(entry)
-                target = notices_dir / (chain.replace("!/", "__embedded/") + "__embedded" if chain else "") / Path(*path.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
-                notices.append({"source_entry": source_name, "saved_path": relative(target, root),
-                                "size_bytes": len(content), "sha256": digest(content)})
-            if entry.filename.endswith((".jar", ".zip")) and depth < 3:
-                content = archive.read(entry)
-                if zipfile.is_zipfile(io.BytesIO(content)):
-                    with zipfile.ZipFile(io.BytesIO(content)) as embedded:
-                        visit(embedded, source_name, depth + 1)
-            if not chain and entry.filename.startswith("jni/") and entry.filename.endswith(".so"):
-                content = archive.read(entry)
-                item = {"aar_entry": entry.filename, "abi": path.parts[1], "name": path.name,
-                        "size_bytes": len(content), "sha256": digest(content),
-                        "license_review": "pending", "packaged_notice_entries": [n["source_entry"] for n in notices]}
-                if content[4:5] == b"\x02":
-                    item.update(elf_properties(content))
-                else:
-                    item["elf_class"] = 32 if content[4:5] == b"\x01" else "unknown"
-                native.append(item)
-
-    with zipfile.ZipFile(aar) as archive:
-        visit(archive)
-    notice_names = [item["source_entry"] for item in notices]
-    for item in native:
-        item["packaged_notice_entries"] = notice_names
-    inventory = {"artifact": f"org.opencv:opencv:{OPENCV_VERSION}", "aar_filename": aar.name,
-                 "aar_sha256": file_digest(aar), "aar_size_bytes": aar.stat().st_size,
-                 "inspected_archives": inspected_archives, "extracted_notices": notices,
-                 "native_libraries": native,
-                 "license_review": {"status": "pending", "embedded_notices_found": bool(notices),
-                     "gaps": ["Audit does not identify every statically linked third-party component or its license obligations.",
-                              "Review OpenCV build provenance and full upstream/transitive native notices before distribution.",
-                              "Review libc++_shared.so licensing and its complete upstream license/notice text."] +
-                             ([] if notices else ["The inspected AAR and embedded archives contain no matching license, notice, copyright, COPYING, or third-party notice filenames."])} }
-    write_json(notices_dir / "extraction-index.json", {"aar_sha256": inventory["aar_sha256"],
-               "inspected_archives": inspected_archives, "extracted_notices": notices,
-               "license_review_status": "pending"})
-    write_json(root / "third-party" / "native-inventory.json", inventory)
-    return inventory
 
 
 def collect_native_candidates(root: Path) -> tuple[list[dict], dict, list[str]]:
@@ -531,7 +477,7 @@ def reconcile_native(root: Path, apk: Path, libraries: list[dict], candidates: l
     return inventory
 
 
-def audit(root: Path, apk: Path, graph: Path, aar: Path | None) -> dict:
+def audit(root: Path, apk: Path, graph: Path) -> dict:
     errors: list[str] = []
     inventory = None
     native_candidates, build_evidence, native_gaps = [], {}, []
@@ -582,7 +528,10 @@ def audit(root: Path, apk: Path, graph: Path, aar: Path | None) -> dict:
         errors.append("Sample merged manifest is missing")
     for path in merged:
         try:
-            permissions = xml_permissions(path.read_bytes())
+            data = path.read_bytes()
+            permissions = xml_permissions(data)
+            if has_onnx_telemetry(data):
+                errors.append("ONNX telemetry initializer in " + relative(path, root))
             report["merged_manifests"].append({"path": relative(path, root), "sha256": file_digest(path), "permissions": permissions})
             if "android.permission.INTERNET" in permissions:
                 errors.append("INTERNET permission in " + relative(path, root))
@@ -603,14 +552,16 @@ def audit(root: Path, apk: Path, graph: Path, aar: Path | None) -> dict:
                     report["apk"]["permissions"] = permissions
                     for permission in sorted(NETWORK_PERMISSIONS.intersection(permissions)):
                         errors.append(f"{permission} in actual APK binary manifest")
-                    if ORT_INITIALIZER in manifest_names(manifest, "provider"):
-                        errors.append("ONNX telemetry provider in sample APK")
+                    if has_onnx_telemetry(manifest):
+                        errors.append("ONNX telemetry initializer in sample APK")
                 except Exception as error:
                     errors.append(f"APK manifest inspection failed: {error}")
                 manifest_entry = "assets/docquad/model-manifest.json"
                 try:
                     manifest_data = archive.read(manifest_entry)
                     model_manifest = json.loads(manifest_data)
+                    if model_manifest["asset"] != "docquad/docquadnet256.ort":
+                        raise ValueError("Unexpected learned model asset path")
                     model_bytes = archive.read("assets/" + model_manifest["asset"])
                     model_record = {"manifest_entry": manifest_entry, "manifest_sha256": digest(manifest_data),
                                     "model_id": model_manifest["modelId"], "source_revision": model_manifest["sourceRevision"],
@@ -773,11 +724,13 @@ class AuditSelfTests(unittest.TestCase):
         element += struct.pack("<IIIHBBI", 0xFFFFFFFF, 1, 2, 8, 0, 3, 2)
         return struct.pack("<HHI", 3, 8, 8 + len(pool) + len(element)) + pool + element
 
-    def test_telemetry_provider_is_detected_without_internet_permission(self):
+    def test_telemetry_registration_is_detected_without_internet_permission(self):
         for utf8 in (True, False):
-            data = self.binary_manifest(utf8, "provider", ORT_INITIALIZER)
-            self.assertEqual([], apk_permissions(data))
-            self.assertEqual([ORT_INITIALIZER], manifest_names(data, "provider"))
+            for tag in ("provider", "meta-data"):
+                data = self.binary_manifest(utf8, tag, ORT_INITIALIZER)
+                self.assertEqual([], apk_permissions(data))
+                self.assertTrue(has_onnx_telemetry(data))
+                self.assertFalse(has_onnx_telemetry(self.binary_manifest(utf8, tag, "example.App")))
 
     def test_binary_xml_reads_utf8_permission_attribute(self):
         self.assertEqual(["android.permission.INTERNET"], apk_permissions(self.binary_manifest(True)))
@@ -810,19 +763,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path)
     parser.add_argument("--dependency-graph", type=Path)
-    parser.add_argument("--aar", type=Path)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(AuditSelfTests))
         return 0 if result.wasSuccessful() else 1
     root = Path(__file__).resolve().parents[1]
-    aar = args.aar
-    if aar is None:
-        candidates = sorted((Path.home() / ".gradle/caches/modules-2/files-2.1/org.opencv/opencv" / OPENCV_VERSION).glob("*/*.aar"))
-        aar = candidates[0] if candidates else None
     report = audit(root, args.apk or root / "scanner-sample/build/outputs/apk/debug/scanner-sample-debug.apk",
-                   args.dependency_graph or root / "evidence/dependency-graph.txt", aar)
+                   args.dependency_graph or root / "evidence/dependency-graph.txt")
     print(json.dumps({"status": report["status"], "errors": report["errors"],
                       "license_review_status": report["license_review_status"],
                       "report": "evidence/release-audit.json"}, indent=2))

@@ -100,6 +100,26 @@ class ScannerAutomaticCaptureTest {
         } finally { dispose(harness) }
     }
 
+    @Test fun concurrentShutterRejectsSecondRequestAndCompletesFirst() {
+        val harness = mount(rejectStills = false)
+        try {
+            awaitReady(harness)
+            val first = File(harness.directory, "first.jpg")
+            val second = File(harness.directory, "second.jpg")
+            val delivered = AtomicReference<File?>()
+            val rejected = AtomicInteger()
+            compose.runOnUiThread {
+                val camera = requireNotNull(harness.camera.get())
+                camera.capture(first) { delivered.set(it) }
+                camera.capture(second, false, { rejected.incrementAndGet() }) { fail("Duplicate capture") }
+            }
+            compose.waitUntil(15_000) { delivered.get() != null || harness.errors.isNotEmpty() }
+            assertEquals(first, delivered.get())
+            assertEquals(1, rejected.get())
+            assertOnly(harness.directory, first)
+        } finally { dispose(harness) }
+    }
+
     @Test fun stoppingDuringFocusRejectsOnceAndResumeAllowsAnotherCapture() {
         val harness=mount(rejectStills=false)
         val destination=File(harness.directory,"interrupted.jpg")

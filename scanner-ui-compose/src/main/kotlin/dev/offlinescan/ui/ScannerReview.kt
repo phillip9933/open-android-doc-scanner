@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.selected
 import dev.offlinescan.core.Preset
-import dev.offlinescan.core.ExportFormat
 import dev.offlinescan.core.ScanPage
 
 @Composable
@@ -62,12 +61,9 @@ internal fun ScannerReview(
     selectedId: String?,
     pageLimit: Int,
     includeDiagnostics: Boolean,
-    format: ExportFormat,
-    onFormat: (ExportFormat) -> Unit,
     onSelect: (String) -> Unit,
     onEdit: () -> Unit,
     onAppearance: () -> Unit,
-    onRotate: () -> Unit,
     onRemove: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAdd: () -> Unit,

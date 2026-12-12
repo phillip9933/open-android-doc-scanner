@@ -22,6 +22,12 @@ The scanner uses CameraX 1.7.0 for still images. It excludes the video recording
 
 Gradle module metadata pins ONNX Runtime Android to 1.28.0. This Android build has no telemetry initializer. If another library requires a newer runtime, Gradle can report a version conflict. Check the resolved dependencies before you override the version. A different runtime can add network permissions and start telemetry when the app opens.
 
+## Optimized Android builds
+
+The current source build packages R8 consumer rules with the processing and optional OCR libraries. These preserve the Java names used by OpenCV, ONNX Runtime, Tesseract and Leptonica. The ONNX Runtime rule covers the entire `ai.onnxruntime` package, including classes used by other features in the host app.
+
+Test a minified build of your app on each supported ABI. Open the scanner, detect a page with both detectors and, if you ship OCR, recognize text with your bundled models. The SDK verification host checks native startup without bundling language data.
+
 ## OpenCloud-shaped adapter
 
 ```kotlin

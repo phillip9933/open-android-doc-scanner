@@ -58,7 +58,7 @@ class CardBoundaryTest {
                 val result=OpenCvProcessor().detect(image,ScanConfig(),NeverCancelled)
                 val quad=requireNotNull(result.corners) {"Missing rounded card, small=$small"}
                 val expected=width*height/(1200.0*900)
-                assertTrue("Should select full card, small=$small area=${Geometry.area(quad)}",Geometry.area(quad)>expected*.85)
+                assertTrue("Should select full card, small=$small lowContrast=$lowContrast angle=$angle area=${Geometry.area(quad)}",Geometry.area(quad)>expected*.85)
                 assertTrue("Should not select background",Geometry.area(quad)<expected*1.15)
                 val output=File(root,"crop-$small.png")
                 val rendered=OpenCvProcessor().render(image,Edits(corners=quad,preset=Preset.ORIGINAL),output,ExportFormat.PNG,ScanConfig(),NeverCancelled)

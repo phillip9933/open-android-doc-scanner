@@ -40,21 +40,25 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
         if (bitmap.isRecycled || bitmap.width < 2 || bitmap.height < 2)
             throw ScanException(ScanError(ErrorCode.INVALID_IMAGE, "Camera image is unavailable"))
         val geometry = Letterbox(bitmap.width, bitmap.height)
-        val input = preprocessing ?: ModelInput().also { preprocessing = it }
-        input.update(bitmap, geometry)
         val decoded = try {
+            val input = preprocessing ?: ModelInput().also { preprocessing = it }
+            input.update(bitmap, geometry)
             val environment = OrtEnvironment.getEnvironment()
             val active = session ?: loadSession(environment).also { session = it }
             cancellation.check()
             OnnxTensor.createTensor(environment, input.buffer, longArrayOf(1, 3, 256, 256)).use { tensor ->
                 active.run(mapOf("input" to tensor)).use { result ->
-                    @Suppress("UNCHECKED_CAST")
-                    val corners = result.get("corner_heatmaps").orElseThrow().value as Array<Array<Array<FloatArray>>>
-                    @Suppress("UNCHECKED_CAST")
-                    val mask = result.get("mask_logits").orElseThrow().value as Array<Array<Array<FloatArray>>>
-                    decode(corners, mask, geometry)
+                    val corners = result.get("corner_heatmaps").orElseThrow() as OnnxTensor
+                    val mask = result.get("mask_logits").orElseThrow() as OnnxTensor
+                    require(corners.info.shape.contentEquals(longArrayOf(1, 4, 64, 64)))
+                    require(mask.info.shape.contentEquals(longArrayOf(1, 1, 64, 64)))
+                    decode(corners.floatBuffer, mask.floatBuffer, geometry)
                 }
             }
+        } catch (error: LinkageError) {
+            throw ScanException(ScanError(ErrorCode.PROCESSING, "Offline AI runtime is unavailable"), error)
+        } catch (error: OutOfMemoryError) {
+            throw ScanException(ScanError(ErrorCode.RESOURCE_LIMIT, "Insufficient memory for offline detection"), error)
         } catch (error: Exception) {
             cancellation.check()
             throw ScanException(ScanError(ErrorCode.PROCESSING, "Offline AI document detection could not run"), error)
@@ -145,19 +149,27 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
     }
 
     /** No background rectangle fallback: uncertain/non-finite masks and unsupported quads are rejected. */
-    private fun decode(corners: Array<Array<Array<FloatArray>>>, mask: Array<Array<Array<FloatArray>>>, geometry: Letterbox): Pair<Quad?, Double> {
-        require(corners.size == 1 && corners[0].size == 4 && corners[0].all { channel -> channel.size == 64 && channel.all { it.size == 64 } })
-        require(mask.size == 1 && mask[0].size == 1 && mask[0][0].size == 64 && mask[0][0].all { it.size == 64 })
-        if (corners[0].any { channel -> channel.any { row -> row.any { !it.isFinite() } } } || mask[0][0].any { row -> row.any { !it.isFinite() } }) return null to 0.0
+    private fun decode(corners: FloatBuffer, mask: FloatBuffer, geometry: Letterbox): Pair<Quad?, Double> {
         var minimumPeak = 1.0
-        val points = corners[0].map { channel ->
-            var peak = -Float.MAX_VALUE; var px = 0; var py = 0
-            for (y in 0..63) for (x in 0..63) if (channel[y][x] > peak) { peak = channel[y][x]; px = x; py = y }
+        val points = (0..3).map { channel ->
+            val offset = channel * 4096
+            var peak = -Float.MAX_VALUE
+            var peakIndex = 0
+            for (index in 0 until 4096) {
+                val value = corners[offset + index]
+                if (!value.isFinite()) return null to 0.0
+                if (value > peak) {
+                    peak = value
+                    peakIndex = index
+                }
+            }
+            val px = peakIndex % 64
+            val py = peakIndex / 64
             minimumPeak = minOf(minimumPeak, sigmoid(peak.toDouble()))
             // Local softmax centroid refines the 4px output grid without inventing a missing corner.
             var total = 0.0; var weightedX = 0.0; var weightedY = 0.0
             for (y in maxOf(0, py-1)..minOf(63, py+1)) for (x in maxOf(0, px-1)..minOf(63, px+1)) {
-                val weight = exp((channel[y][x]-peak).toDouble())
+                val weight = exp((corners[offset + y * 64 + x] - peak).toDouble())
                 total += weight; weightedX += weight*(x+.5); weightedY += weight*(y+.5)
             }
             geometry.normalized(weightedX/total*4, weightedY/total*4)
@@ -170,13 +182,16 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
         var foreground = 0; var intersection = 0; var union = 0; var imageCells = 0
         val polygon = quad.points
         for (y in 0..63) for (x in 0..63) {
-            val point = geometry.normalized((x+.5)*4, (y+.5)*4)
-            if (point.x !in 0.0..1.0 || point.y !in 0.0..1.0) continue
+            val logit = mask[y * 64 + x]
+            if (!logit.isFinite()) return null to 0.0
+            val nx = ((x + .5) * 4 - geometry.left) / (geometry.width * geometry.scale)
+            val ny = ((y + .5) * 4 - geometry.top) / (geometry.height * geometry.scale)
+            if (nx !in 0.0..1.0 || ny !in 0.0..1.0) continue
             imageCells++
-            val positive = mask[0][0][y][x] > 0
+            val positive = logit > 0
             val inside = polygon.indices.all { i ->
                 val a=polygon[i]; val b=polygon[(i+1)%4]
-                (b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x) >= 0
+                (b.x-a.x)*(ny-a.y)-(b.y-a.y)*(nx-a.x) >= 0
             }
             if (positive) foreground++
             if (positive && inside) intersection++

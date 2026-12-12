@@ -11,11 +11,15 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
+private val reservedStem = Regex("""(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])""", RegexOption.IGNORE_CASE)
+
 /** A basename only: extension and multi-page suffixes are supplied by the exporter. */
 fun isValidDocumentName(name: String): Boolean {
     val stem = name.trim()
-    return stem.length in 1..120 && stem != "." && stem != ".." &&
-        stem.none { it.code < 32 || it in "<>:\"/\\|?*" } && !stem.endsWith('.')
+    if (name.any { it.isISOControl() }) return false
+    return stem.length in 1..120 && !stem.startsWith('.') &&
+        !reservedStem.matches(stem.substringBefore('.').trimEnd()) &&
+        stem.none { it.category == CharCategory.FORMAT || it in "<>:\"/\\|?*" } && !stem.endsWith('.')
 }
 
 /** Each operation commits an exclusive output subdirectory only on success. Caller owns successful outputs. */
@@ -28,7 +32,7 @@ class AndroidExporter(private val processor: ImageProcessor) {
         val stem = documentName?.trim()
         if (pages.isEmpty() || pages.size>config.pageLimit) throw ScanException(ScanError(ErrorCode.RESOURCE_LIMIT,"Export needs pages within the configured limit"))
         val outputPath=destination.canonicalFile.toPath()
-        if(pages.any { outputPath.startsWith(it.original.canonicalFile.parentFile.toPath()) })
+        if(pages.any { it.original.canonicalFile.parentFile?.toPath()?.let(outputPath::startsWith) != false })
             throw ScanException(ScanError(ErrorCode.STORAGE,"Outputs must be outside the temporary original-image directory"))
         val staging=File(destination,".pending-${UUID.randomUUID()}")
         if(!staging.mkdirs()) throw ScanException(ScanError(ErrorCode.STORAGE,"Cannot create output directory"))
@@ -132,7 +136,7 @@ private class PdfImageWriter(file: File, private val pageCount: Int) : AutoClose
         val pageHeight = formatPdfNumber(height * PDF_POINTS_PER_PIXEL)
         writeObject(pageId, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $pageWidth $pageHeight] /Resources << /XObject << /Im0 $imageId 0 R >> >> /Contents $contentId 0 R >>")
         val content = "q\n$pageWidth 0 0 $pageHeight 0 0 cm\n/Im0 Do\nQ\n".toByteArray(StandardCharsets.US_ASCII)
-        writeObject(contentId, "<< /Length ${content.size} >>\nstream\n", content, "endstream")
+        writeObject(contentId, "<< /Length ${content.size} >>\nstream", content, "endstream")
         val length = jpeg.length()
         offsets[imageId] = output.count
         writeAscii("$imageId 0 obj\n<< /Type /XObject /Subtype /Image /Width $width /Height $height /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length $length >>\nstream\n")

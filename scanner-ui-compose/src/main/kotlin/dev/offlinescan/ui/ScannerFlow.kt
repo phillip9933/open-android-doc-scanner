@@ -132,15 +132,12 @@ import dev.offlinescan.processing.OpenCvProcessor
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val MAX_IMPORT_BYTES = 64L * 1024L * 1024L
@@ -183,7 +180,6 @@ private fun ScannerSessionFlow(
     val disposed = remember { AtomicBoolean(false) }
     val latestOnResult = rememberUpdatedState(onResult)
     val processor = remember { OpenCvProcessor() }
-    val learnedDetector = remember(context) { LearnedDocumentDetector(context) }
     val sessionCreation = remember(context, config, processor) {
         runCatching { ScanSession(config, File(context.cacheDir, "offline-scans"), processor) }
     }
@@ -194,7 +190,8 @@ private fun ScannerSessionFlow(
         }
         return
     }
-    val sessionLifetime = remember(session) { SessionLifetime(session) }
+    val learnedDetector = remember(session) { LearnedDocumentDetector(context) }
+    val sessionLifetime = remember(session) { SessionLifetime(session, learnedDetector) }
     val autoCaptureGate = remember(session) { AutoCaptureGate() }
     var captureMode by remember(session) { mutableStateOf(config.mode) }
     var detectionMode by remember(session) { mutableStateOf(config.detectionMode) }
@@ -210,7 +207,6 @@ private fun ScannerSessionFlow(
     var error by remember { mutableStateOf<ScanError?>(null) }
     var cameraAllowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var cameraError by remember { mutableStateOf(false) }
-    var replaceTargetId by remember { mutableStateOf<String?>(null) }
     var editReturn by remember { mutableStateOf(Stage.REVIEW) }
     var editBaseline by remember { mutableStateOf<Edits?>(null) }
     var discardRequested by remember { mutableStateOf(false) }
@@ -221,20 +217,34 @@ private fun ScannerSessionFlow(
     var activeOperationJob by remember { mutableStateOf<Job?>(null) }
     val cameraHolder = remember { mutableStateOf<ScannerCamera?>(null) }
 
-    fun syncPages() {
-        pages.clear()
-        pages.addAll(sessionLifetime.readPages())
-        sessionLifetime.retainPreviews(pages)
+    // ScanSession owns the original files on the serialized worker. Keep page
+    // order and edits in the main-thread UI list and export an immutable snapshot.
+    fun updateEdits(page: ScanPage, edits: Edits) {
+        val index = pages.indexOfFirst { it.id == page.id }
+        if (index < 0) return
+        try {
+            Geometry.requireValid(edits.corners)
+            pages[index] = page.copy(edits = edits)
+            sessionLifetime.retainPreviews(pages)
+        } catch (failure: Exception) {
+            error = toScanError(failure, ErrorCode.INVALID_GEOMETRY)
+        }
     }
-    fun acceptPage(page: ScanPage, targetId: String?) {
+
+    fun cancelEdit() {
+        val page = pages.firstOrNull { it.id == selectedId }
+        if (page != null) editBaseline?.let { updateEdits(page, it) }
+        stage = editReturn
+    }
+
+    fun acceptPage(page: ScanPage) {
         val retakeIndex = pendingRetakeIndex
-        if (retakeIndex != null) session.move(page.id, retakeIndex.coerceAtMost(session.pages.lastIndex))
+        pages.add(retakeIndex?.coerceIn(0, pages.size) ?: pages.size, page)
         pendingRetakeIndex = null
-        replaceTargetId = null
-        syncPages()
         selectedId = page.id
-        stage = if (targetId != null || retakeIndex != null) Stage.REVIEW else Stage.CAPTURE
+        stage = if (retakeIndex != null) Stage.REVIEW else Stage.CAPTURE
     }
+
     fun deliver(result: ScanResult): Boolean {
         if (disposed.get() || !delivered.compareAndSet(false, true)) return false
         latestOnResult.value(result)
@@ -248,7 +258,7 @@ private fun ScannerSessionFlow(
         }
     }
     BackHandler {
-        if (!busy && (stage == Stage.CROP || stage == Stage.APPEARANCE)) { selectedId?.let { id -> session.pages.firstOrNull { it.id==id }?.let { page -> editBaseline?.let { session.update(id,it);syncPages() } } }; stage = editReturn }
+        if (!busy && (stage == Stage.CROP || stage == Stage.APPEARANCE)) cancelEdit()
         else if (!busy && stage == Stage.SAVE) stage = Stage.REVIEW
         else if (!busy && stage == Stage.REVIEW) stage = Stage.CAPTURE
         else if (!busy) { if(pages.isEmpty()) deliver(ScanResult.Cancelled) else discardRequested=true }
@@ -263,7 +273,6 @@ private fun ScannerSessionFlow(
             cameraHolder.value = null
             activeCancellation?.set(true)
             sessionLifetime.closeWhenIdle()
-            learnedDetector.close()
         }
     }
 
@@ -277,13 +286,12 @@ private fun ScannerSessionFlow(
                     val importFile = File(context.cacheDir, "import-${System.nanoTime()}.img")
                     source = importFile
                     ProviderTransfers.importImage(context.contentResolver, uri, importFile, MAX_IMPORT_BYTES)
-                    val targetId = replaceTargetId
                     val operationJob = currentCoroutineContext()[Job]
                     val page = sessionLifetime.run {
-                        importPage(session, processor, captureConfig, importFile, targetId,
+                        importPage(session, processor, captureConfig, importFile,
                             Cancellation { if (operationJob?.isActive != true) throw CancellationException() }, learnedDetector)
                     }
-                    acceptPage(page, targetId)
+                    acceptPage(page)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (t: Exception) {
@@ -302,6 +310,7 @@ private fun ScannerSessionFlow(
     fun exportScan() {
                         if (!busy && pages.isNotEmpty()) {
                             busy = true; progress = 0f; error = null
+                            val exportPages = pages.toList()
                             val token = AtomicBoolean(false)
                             activeCancellation = token
                             activeOperationJob = scope.launch {
@@ -310,7 +319,7 @@ private fun ScannerSessionFlow(
                                     val out = withContext(NonCancellable) {
                                         sessionLifetime.run {
                                             AndroidExporter(processor).export(
-                                                pages = session.pages, destination = outputDirectory, format = format,
+                                                pages = exportPages, destination = outputDirectory, format = format,
                                                 config = config, cancellation = Cancellation { if (token.get()) throw CancellationException() },
                                                 progress = { done, total -> progress = if (total <= 0) 0f else done.toFloat() / total },
                                                 documentName = documentName,
@@ -360,16 +369,18 @@ private fun ScannerSessionFlow(
                         detectionMode = mode
                     },
                     bitmapDetector = { outlineFallback, bitmap, cancel ->
-                        if (detectionMode != DetectionMode.AI) processor.detectBitmap(bitmap, cancel)
-                        else {
-                            val ai = learnedDetector.detectBitmap(bitmap, cancel)
-                            if (captureMode == ScanMode.PHOTO) ai else outlineFallback.onFrame(ai, SystemClock.elapsedRealtime()) {
-                                processor.detectBitmap(bitmap, cancel)
+                        sessionLifetime.whileOpen {
+                            if (detectionMode != DetectionMode.AI) processor.detectBitmap(bitmap, cancel)
+                            else {
+                                val ai = learnedDetector.detectBitmap(bitmap, cancel)
+                                if (captureMode == ScanMode.PHOTO) ai else outlineFallback.onFrame(ai, SystemClock.elapsedRealtime()) {
+                                    processor.detectBitmap(bitmap, cancel)
+                                }
                             }
                         }
                     },
                     stillDetector = { file, cancel ->
-                        detectStill(file, captureConfig, cancel, learnedDetector, processor)
+                        sessionLifetime.whileOpen { detectStill(file, captureConfig, cancel, learnedDetector, processor) }
                     },
                     onMode = { mode -> cameraHolder.value?.setAutoCaptureEnabled(false); captureMode = mode },
                     cameraHolder = cameraHolder,
@@ -385,14 +396,13 @@ private fun ScannerSessionFlow(
                         busy = true
                         activeOperationJob = scope.launch {
                             try {
-                                val targetId = replaceTargetId
                                 val operationJob = currentCoroutineContext()[Job]
                                 val page = sessionLifetime.run {
-                                    importPage(session, processor, captureConfig, file, targetId,
+                                    importPage(session, processor, captureConfig, file,
                                         Cancellation { if (operationJob?.isActive != true) throw CancellationException() }, learnedDetector, stillDetection)
                                 }
                                 file.delete()
-                                acceptPage(page, targetId)
+                                acceptPage(page)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (t: Exception) { error = toScanError(t, ErrorCode.CAMERA) }
                             finally { file.delete(); busy = false; activeOperationJob = null }
@@ -400,7 +410,7 @@ private fun ScannerSessionFlow(
                     },
                     onReview = { if (pages.isNotEmpty()) { pendingRetakeIndex = null; stage = Stage.REVIEW } },
                     pages = pages.toList(),
-                    canAdd = pages.size < config.pageLimit || replaceTargetId != null,
+                    canAdd = pages.size < config.pageLimit,
                     onPage = { id -> pendingRetakeIndex = null; selectedId = id; stage = Stage.REVIEW },
                     onCancel = { if (!busy) { if(pages.isEmpty()) deliver(ScanResult.Cancelled) else discardRequested=true } },
                     pageBitmap = { page -> rememberRenderedPreview(page,processor,config,sessionLifetime,384) },
@@ -412,33 +422,41 @@ private fun ScannerSessionFlow(
                 Stage.CROP -> selected?.let { page ->
                     EditStage(page, sessionLifetime, redetect = { cancel ->
                         detectStill(page.original, captureConfig, cancel, learnedDetector, processor)
-                    }, onEdits = { edits ->
-                        try { session.update(page.id, edits); syncPages() }
-                        catch (t: Exception) { error = toScanError(t, ErrorCode.INVALID_GEOMETRY) }
-                    }, onBack = { editBaseline?.let { session.update(page.id,it);syncPages() };stage = editReturn }, onNext = { stage = editReturn })
+                    }, onEdits = { edits -> updateEdits(page, edits) },
+                        onBack = ::cancelEdit, onNext = { stage = editReturn })
                 }
                 Stage.APPEARANCE -> selected?.let { page ->
-                    AppearanceStage(page, processor, config, sessionLifetime, onPreset = { preset -> updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(preset = preset)) },
-                        onBrightness = { value -> updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(brightness = value.toDouble())) },
-                        onContrast = { value -> updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(contrast = value.toDouble())) },
-                        onIllumination = { value -> updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(illumination = value.toDouble())) },
-                        onReset = { updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(preset = Preset.ORIGINAL, brightness = 0.0, contrast = 1.0, illumination = 0.0)) },
-                        onRotate = { updateEdits(page, session, ::syncPages, { error = it }, page.edits.copy(rotationQuarterTurns = (page.edits.rotationQuarterTurns + 1) % 4)) },
-                        onApplyAll = { val appearance=page.edits;pages.toList().forEach { current -> session.update(current.id,current.edits.copy(preset=appearance.preset,brightness=appearance.brightness,contrast=appearance.contrast,illumination=appearance.illumination)) };syncPages();stage=editReturn },
-                        onBack = { editBaseline?.let { session.update(page.id,it);syncPages() };stage=editReturn }, onNext = { stage = editReturn })
+                    AppearanceStage(page, processor, config, sessionLifetime, onPreset = { preset -> updateEdits(page, page.edits.copy(preset = preset)) },
+                        onBrightness = { value -> updateEdits(page, page.edits.copy(brightness = value.toDouble())) },
+                        onContrast = { value -> updateEdits(page, page.edits.copy(contrast = value.toDouble())) },
+                        onIllumination = { value -> updateEdits(page, page.edits.copy(illumination = value.toDouble())) },
+                        onReset = { updateEdits(page, page.edits.copy(preset = Preset.ORIGINAL, brightness = 0.0, contrast = 1.0, illumination = 0.0)) },
+                        onApplyAll = {
+                            val appearance = page.edits
+                            for (i in pages.indices) {
+                                val current = pages[i]
+                                pages[i] = current.copy(edits = current.edits.copy(
+                                    preset = appearance.preset, brightness = appearance.brightness,
+                                    contrast = appearance.contrast, illumination = appearance.illumination))
+                            }
+                            sessionLifetime.retainPreviews(pages)
+                            stage = editReturn
+                        },
+                        onBack = ::cancelEdit, onNext = { stage = editReturn })
                 }
                 Stage.REVIEW -> ScannerReview(
                     pages = pages.toList(), selectedId = selectedId, pageLimit = config.pageLimit,
                     includeDiagnostics = includeDiagnostics,
-                    format = format, onFormat = { format = it },
                     onSelect = { selectedId = it }, onEdit = { editBaseline=selected?.edits;editReturn = Stage.REVIEW; stage = Stage.CROP },
                     onAppearance = { editBaseline=selected?.edits;editReturn = Stage.REVIEW; stage = Stage.APPEARANCE },
                     onDiscard = { discardRequested=true },
-                    onEnhance = { selected?.let { page -> updateEdits(page,session,::syncPages,{error=it},page.edits.copy(preset=if(page.edits.preset==Preset.AUTO) Preset.ORIGINAL else Preset.AUTO)) } },
-                    onRotate = { selected?.let { updateEdits(it,session,::syncPages,{error=it},it.edits.copy(rotationQuarterTurns=(it.edits.rotationQuarterTurns+1)%4)) } },
+                    onEnhance = { selected?.let { page -> updateEdits(page,page.edits.copy(preset=if(page.edits.preset==Preset.AUTO) Preset.ORIGINAL else Preset.AUTO)) } },
                     onRemove = { id -> deleteRequestedId = id },
-                    onMove = { id, index -> try { session.move(id, index); syncPages() } catch (t: Exception) { error = toScanError(t, ErrorCode.PROCESSING) } },
-                    onAdd = { pendingRetakeIndex = null; replaceTargetId = null; stage = Stage.CAPTURE },
+                    onMove = { id, index ->
+                        val from = pages.indexOfFirst { it.id == id }
+                        if (!busy && from >= 0 && index in pages.indices) pages.add(index, pages.removeAt(from))
+                    },
+                    onAdd = { pendingRetakeIndex = null; stage = Stage.CAPTURE },
                     onRetake = { retakeRequestedId = selected?.id },
                     onFinish = { stage = Stage.SAVE },
                     busy = busy, progress = progress,
@@ -465,17 +483,30 @@ private fun ScannerSessionFlow(
             text={Text(stringResource(if(retaking) R.string.retake_message else R.string.delete_page_message))},
             confirmButton={TextButton(onClick={
                 dismissPageAction()
-                try {
-                    val index = pages.indexOfFirst { it.id == pageActionId }
-                    if (index >= 0) {
-                        session.remove(pageActionId); syncPages()
-                        selectedId = pages.getOrNull(index.coerceAtMost(pages.lastIndex))?.id
-                        if (retaking) {
-                            pendingRetakeIndex = index; replaceTargetId = null
-                            autoCaptureGate.reset(); stage = Stage.CAPTURE
-                        } else if (pages.isEmpty()) stage = Stage.CAPTURE
+                val index = pages.indexOfFirst { it.id == pageActionId }
+                if (index >= 0 && !busy) {
+                    busy = true
+                    activeOperationJob = scope.launch {
+                        try {
+                            sessionLifetime.run { session.remove(pageActionId) }
+                            pages.removeAt(index)
+                            sessionLifetime.retainPreviews(pages)
+                            selectedId = pages.getOrNull(index.coerceAtMost(pages.lastIndex))?.id
+                            if (retaking) {
+                                pendingRetakeIndex = index
+                                autoCaptureGate.reset()
+                                stage = Stage.CAPTURE
+                            } else if (pages.isEmpty()) stage = Stage.CAPTURE
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (t: Exception) {
+                            error = toScanError(t, ErrorCode.PROCESSING)
+                        } finally {
+                            activeOperationJob = null
+                            busy = false
+                        }
                     }
-                } catch(t: Exception) { error = toScanError(t, ErrorCode.PROCESSING) }
+                }
             }) { Text(stringResource(if(retaking) R.string.retake_confirm else R.string.delete_page_confirm)) }},
             dismissButton={TextButton(onClick=::dismissPageAction) {Text(stringResource(R.string.page_action_keep))}})
     }
@@ -496,12 +527,6 @@ private fun ScannerSessionFlow(
     )
 }
 
-private fun updateEdits(page: ScanPage, session: ScanSession,
-                       sync: () -> Unit, setError: (ScanError?) -> Unit, edits: Edits) {
-    try { session.update(page.id, edits); sync() }
-    catch (t: Exception) { setError(toScanError(t, ErrorCode.PROCESSING)) }
-}
-
 private fun detectStill(file: File, config: ScanConfig, cancellation: Cancellation,
                        learned: LearnedDocumentDetector, standard: ImageProcessor): Detection =
     if (config.detectionMode == DetectionMode.STANDARD) standard.detect(file, config, cancellation)
@@ -517,81 +542,17 @@ private fun importPage(
     processor: ImageProcessor,
     config: ScanConfig,
     source: File,
-    replaceId: String?,
     cancellation: Cancellation,
     learnedDetector: LearnedDocumentDetector,
     stillDetection: Detection? = null
 ): ScanPage {
-    val imported = if (replaceId == null) session.`import`(source) else session.replace(replaceId, source)
+    val imported = session.`import`(source)
     val detected = try { if (config.mode == ScanMode.PHOTO) null else stillDetection ?: detectStill(imported.original, config, cancellation, learnedDetector, processor) }
-    catch (cancelled: CancellationException) { throw cancelled }
+    catch (cancelled: CancellationException) { session.remove(imported.id); throw cancelled }
     catch (_: Exception) { null }
     val corners = detected?.corners
-    session.update(imported.id, imported.edits.copy(preset=config.defaultPreset,
+    return imported.copy(edits = imported.edits.copy(preset=config.defaultPreset,
         corners=if(corners != null && detected.confidence >= 0.6 && Geometry.valid(corners)) corners else Quad.FULL))
-    return session.pages.first { it.id == imported.id }
-}
-
-/** Defers session cleanup until an in-flight import or export has left its IO section. */
-private class SessionLifetime(private val session: ScanSession) {
-    private val lock = Any()
-    private var active = 0
-    private var closeRequested = false
-    private data class PreviewKey(val id: String, val original: File, val edits: Edits, val config: ScanConfig)
-    private val previews = LinkedHashMap<PreviewKey, Bitmap>(16, .75f, true)
-    private var previewBytes = 0L
-    private val maximumPreviewBytes = minOf(48L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)
-
-    fun cachedPreview(page: ScanPage, config: ScanConfig): Bitmap? = synchronized(lock) {
-        previews[PreviewKey(page.id, page.original, page.edits, config)]?.takeUnless { it.isRecycled }
-    }
-
-    fun cachePreview(page: ScanPage, bitmap: Bitmap, config: ScanConfig): Boolean = synchronized(lock) {
-        if (closeRequested || bitmap.isRecycled) return@synchronized false
-        val key = PreviewKey(page.id, page.original, page.edits, config)
-        previews.put(key, bitmap)?.let { previewBytes -= it.allocationByteCount }
-        previewBytes += bitmap.allocationByteCount
-        while (previewBytes > maximumPreviewBytes && previews.isNotEmpty()) {
-            previewBytes -= previews.remove(previews.keys.first())!!.allocationByteCount
-        }
-        // Evicted images may still be drawn by Compose: release cache references, never recycle them.
-        true
-    }
-
-    fun retainPreviews(pages: List<ScanPage>) = synchronized(lock) {
-        val retained = pages.map { it.id to it.edits }.toSet()
-        previews.keys.filter { (it.id to it.edits) !in retained }.forEach { previewBytes -= previews.remove(it)!!.allocationByteCount }
-    }
-
-    fun readPages(): List<ScanPage> = synchronized(lock) { session.pages }
-
-    suspend fun <T> run(block: () -> T): T = imageWork.withLock { runOnWorker(block) }
-
-    private suspend fun <T> runOnWorker(block: () -> T): T {
-        synchronized(lock) {
-            check(!closeRequested) { "Scan session is closing" }
-            active++
-        }
-        try {
-            return withContext(Dispatchers.IO) { block() }
-        } finally {
-            synchronized(lock) {
-                active--
-                if (closeRequested && active == 0) session.close()
-            }
-        }
-    }
-
-    companion object {
-        // Allow only one SDK session render/import/export to reserve native image memory at once.
-        private val imageWork = Mutex()
-    }
-
-    fun closeWhenIdle() = synchronized(lock) {
-        closeRequested = true
-        previews.clear(); previewBytes = 0
-        if (active == 0) session.close()
-    }
 }
 
 @Composable private fun CaptureStage(context: Context, allowed: Boolean, failed: Boolean, config: ScanConfig,autoCaptureGate:AutoCaptureGate,
@@ -624,10 +585,11 @@ private class SessionLifetime(private val session: ScanSession) {
     val latestAuto = rememberUpdatedState(autoMode && !autoPaused)
     val manualQualityHint = stringResource(R.string.capture_quality_hint)
     val takePhoto: (Boolean) -> Unit = { automatic ->
-        if (!latestBlocked.value && cameraReady) {
+        val camera = cameraHolder.value
+        if (camera != null && !takingPhoto && !latestBlocked.value && cameraReady) {
             takingPhoto = true
             qualityHint = null
-            cameraHolder.value?.captureWithDetection(File(context.cacheDir, "capture-${System.nanoTime()}.jpg"), automatic, latestCaptureMode.value,
+            camera.captureWithDetection(File(context.cacheDir, "capture-${System.nanoTime()}.jpg"), automatic, latestCaptureMode.value,
                 onRejected = { message -> takingPhoto = false; qualityHint = message },
                 onQualityWarning = { qualityHint = manualQualityHint }) { saved, stillDetection ->
                 latestOnCapture.value(saved, stillDetection)
@@ -815,7 +777,7 @@ private fun captureModeName(mode: ScanMode) = when(mode) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun EditStage(page: ScanPage, sessionLifetime: SessionLifetime, redetect: (Cancellation) -> Detection,
     onEdits:(Edits)->Unit,onBack:()->Unit,onNext:()->Unit) {
-    val bitmap=rememberBitmap(page.original)
+    val bitmap=rememberBitmap(page.original, sessionLifetime)
     val scope=rememberCoroutineScope()
     var edits by remember(page.id,page.original) { mutableStateOf(page.edits) }
     var selectedCorner by remember { mutableIntStateOf(0) }
@@ -937,8 +899,8 @@ private fun captureModeName(mode: ScanMode) = when(mode) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AppearanceStage(page:ScanPage,processor:ImageProcessor,config:ScanConfig,sessionLifetime:SessionLifetime,
-    onPreset:(Preset)->Unit,onBrightness:(Float)->Unit,onContrast:(Float)->Unit,onIllumination:(Float)->Unit,onReset:()->Unit,onRotate:()->Unit,
+@Composable private fun AppearanceStage(page:ScanPage,processor:OpenCvProcessor,config:ScanConfig,sessionLifetime:SessionLifetime,
+    onPreset:(Preset)->Unit,onBrightness:(Float)->Unit,onContrast:(Float)->Unit,onIllumination:(Float)->Unit,onReset:()->Unit,
     onApplyAll:()->Unit,onBack:()->Unit,onNext:()->Unit) {
     var tuning by remember { mutableStateOf(false) }
     var compareOriginal by remember { mutableStateOf(false) }
@@ -990,7 +952,7 @@ private fun captureModeName(mode: ScanMode) = when(mode) {
     }
 }
 
-@Composable private fun rememberRenderedPreview(page: ScanPage, processor: ImageProcessor, config: ScanConfig, sessionLifetime: SessionLifetime, edge: Int = 1024): Bitmap? {
+@Composable private fun rememberRenderedPreview(page: ScanPage, processor: OpenCvProcessor, config: ScanConfig, sessionLifetime: SessionLifetime, edge: Int = 1024): Bitmap? {
     val previewConfig = remember(config, edge) {
         val budget = minOf(config.maxWorkingBytes, Runtime.getRuntime().maxMemory() / 3, 192L * 1024 * 1024)
         config.copy(
@@ -1004,25 +966,24 @@ private fun captureModeName(mode: ScanMode) = when(mode) {
     }
     LaunchedEffect(page, processor, previewConfig) {
         sessionLifetime.cachedPreview(page, previewConfig)?.let { bitmap = it; return@LaunchedEffect }
-        delay(180)
-        val preview = File(page.original.parentFile, "preview-${page.id}-${System.nanoTime()}.png")
+        // Coalesce slider changes without delaying the first visible frame.
+        if (bitmap != null) delay(180)
         val pendingBitmap = java.util.concurrent.atomic.AtomicReference<Bitmap?>(null)
         try {
             val job = currentCoroutineContext()[Job]
             sessionLifetime.run {
                 sessionLifetime.cachedPreview(page, previewConfig) ?: run {
-                    processor.render(page.original, page.edits, preview, ExportFormat.PNG, previewConfig,
+                    val decoded = processor.renderPreview(page.original, page.edits, previewConfig,
                         Cancellation { if (job?.isActive != true) throw CancellationException() })
-                    val decoded = BitmapFactory.decodeFile(preview.absolutePath)
                     pendingBitmap.set(decoded)
-                    if (decoded != null && job?.isActive == true &&
+                    if (job?.isActive == true &&
                         sessionLifetime.cachePreview(page, decoded, previewConfig)) pendingBitmap.set(null)
                     decoded
                 }
             }.also { decoded ->
                 if (currentCoroutineContext().isActive) {
                     bitmap = decoded
-                    if (decoded != null) pendingBitmap.compareAndSet(decoded, null)
+                    pendingBitmap.compareAndSet(decoded, null)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -1031,18 +992,17 @@ private fun captureModeName(mode: ScanMode) = when(mode) {
             bitmap = null
         } finally {
             pendingBitmap.getAndSet(null)?.takeUnless { it.isRecycled }?.recycle()
-            preview.delete()
         }
     }
     return bitmap
 }
 
-@Composable private fun rememberBitmap(file: File, maxEdge: Int = 1800): Bitmap? {
+@Composable private fun rememberBitmap(file: File, sessionLifetime: SessionLifetime, maxEdge: Int = 1800): Bitmap? {
     var bitmap by remember(file, maxEdge) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(file, maxEdge) {
         val pendingBitmap = java.util.concurrent.atomic.AtomicReference<Bitmap?>(null)
         try {
-            val decoded = withContext(Dispatchers.IO) { decodeThumbnail(file, maxEdge).also { pendingBitmap.set(it) } }
+            val decoded = sessionLifetime.run { decodeThumbnail(file, maxEdge).also { pendingBitmap.set(it) } }
             if (currentCoroutineContext().isActive) {
                 bitmap = decoded
                 if (decoded != null) pendingBitmap.compareAndSet(decoded, null)

@@ -3,6 +3,8 @@ android {
     namespace = "dev.offlinescan.ocr"
     compileSdk = 36
     defaultConfig {
+        consumerProguardFiles("consumer-rules.pro")
+
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
