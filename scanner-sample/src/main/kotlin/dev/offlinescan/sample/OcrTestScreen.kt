@@ -1,6 +1,7 @@
 package dev.offlinescan.sample
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -34,6 +35,8 @@ import kotlinx.coroutines.*
 internal fun OcrTestScreen(image: File, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // The result and region dialogs show the same upright raster. Decode it once per page.
+    val preview = key(image) { rememberOcrPreview(image) }
     var languages by remember { mutableStateOf(listOf("eng", "jpn")) }
     var layout by remember { mutableStateOf(OcrLayout.DOCUMENT) }
     var result by remember { mutableStateOf<OcrPage?>(null) }
@@ -112,7 +115,7 @@ internal fun OcrTestScreen(image: File, onClose: () -> Unit) {
                         Switch(checked=highlights, onCheckedChange={highlights=it})
                         Text("Highlight recognized words")
                     }
-                    OcrPagePreview(image, page, highlights)
+                    preview?.getOrNull()?.let { OcrPagePreview(it, page, highlights) }
                     OutlinedButton(onClick={inspect=true}) { Text("Inspect image at 100%") }
                     Text("Recognized text — long press to select and copy", style=MaterialTheme.typography.titleMedium)
                     SelectionContainer { Text(page.text.ifBlank { "No text found. Try the other layout or retake the scan." }) }
@@ -120,30 +123,38 @@ internal fun OcrTestScreen(image: File, onClose: () -> Unit) {
             }
         }
     }
-    if(selectRegion) OcrRegionSelector(image, region, onClose={selectRegion=false}) {
+    if(selectRegion) OcrRegionSelector(preview, region, onClose={selectRegion=false}) {
         region=it; result=null; selectRegion=false
     }
     if(inspect) DiagnosticViewer(image) { inspect=false }
 }
 
 @Composable
-private fun OcrPagePreview(image: File, page: OcrPage, highlights: Boolean) {
-    val preview by produceState<android.graphics.Bitmap?>(null, image) {
-        value=withContext(Dispatchers.IO) {
-            var sample=1
-            while(maxOf(page.width, page.height)/sample>1600) sample*=2
-            BitmapFactory.decodeFile(image.path, BitmapFactory.Options().apply { inSampleSize=sample })
+private fun rememberOcrPreview(image: File): Result<Bitmap>? {
+    val preview by produceState<Result<Bitmap>?>(null, image) {
+        value = withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(image.path, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = BitmapFactory.decodeFile(image.path, options)
+            if (bitmap == null) Result.failure(java.io.IOException("Cannot open this image"))
+            else Result.success(bitmap)
         }
     }
-    preview?.let { bitmap ->
-        val pixels=remember(bitmap) { bitmap.asImageBitmap() }
-        Canvas(Modifier.fillMaxWidth().aspectRatio(page.width.toFloat()/page.height)) {
-            drawImage(pixels, dstSize=IntSize(size.width.toInt(), size.height.toInt()))
-            if(highlights) page.words.forEach { word ->
-                val sx=size.width/page.width; val sy=size.height/page.height
-                drawRect(Color(0xFF006E90), Offset(word.left*sx, word.top*sy),
-                    Size((word.right-word.left)*sx, (word.bottom-word.top)*sy), style=Stroke(1.dp.toPx()))
-            }
+    return preview
+}
+
+@Composable
+private fun OcrPagePreview(bitmap: Bitmap, page: OcrPage, highlights: Boolean) {
+    val pixels=remember(bitmap) { bitmap.asImageBitmap() }
+    Canvas(Modifier.fillMaxWidth().aspectRatio(page.width.toFloat()/page.height)) {
+        drawImage(pixels, dstSize=IntSize(size.width.toInt(), size.height.toInt()))
+        if(highlights) page.words.forEach { word ->
+            val sx=size.width/page.width; val sy=size.height/page.height
+            drawRect(Color(0xFF006E90), Offset(word.left*sx, word.top*sy),
+                Size((word.right-word.left)*sx, (word.bottom-word.top)*sy), style=Stroke(1.dp.toPx()))
         }
     }
 }
@@ -175,17 +186,13 @@ internal fun installSampleOcrModels(context: Context, cancellation: Cancellation
 
 /** Selection uses normalized coordinates in the exact upright OCR raster. */
 @Composable
-private fun OcrRegionSelector(image: File, initial: OcrRegion?, onClose: () -> Unit, onSelect: (OcrRegion) -> Unit) {
+private fun OcrRegionSelector(
+    preview: Result<Bitmap>?,
+    initial: OcrRegion?,
+    onClose: () -> Unit,
+    onSelect: (OcrRegion) -> Unit
+) {
     var selected by remember { mutableStateOf(initial) }
-    val preview by produceState<android.graphics.Bitmap?>(null, image) {
-        value=withContext(Dispatchers.IO) {
-            val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-            BitmapFactory.decodeFile(image.path, bounds)
-            var sample=1
-            while(maxOf(bounds.outWidth, bounds.outHeight)/sample>1600) sample*=2
-            BitmapFactory.decodeFile(image.path, BitmapFactory.Options().apply { inSampleSize=sample })
-        }
-    }
     Dialog(onDismissRequest=onClose, properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding()) {
             Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -193,14 +200,14 @@ private fun OcrRegionSelector(image: File, initial: OcrRegion?, onClose: () -> U
                 Text("Drag a rectangle around the text. Include all digits and a little blank space. The saved scan is unchanged.")
                 Row {
                     TextButton(onClick=onClose) { Text("Cancel") }
-                    Button(enabled=selected != null, onClick={selected?.let(onSelect)}) { Text("Use selected region") }
+                    Button(enabled=selected != null && preview?.isSuccess == true, onClick={selected?.let(onSelect)}) { Text("Use selected region") }
                 }
-                preview?.let { bitmap ->
+                preview?.getOrNull()?.let { bitmap ->
                     val pixels=remember(bitmap) { bitmap.asImageBitmap() }
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                         val ratio=bitmap.width.toFloat()/bitmap.height
                         val displayWidth=minOf(maxWidth, maxHeight*ratio)
-                        Canvas(Modifier.width(displayWidth).aspectRatio(ratio).testTag("ocr-region-image").pointerInput(image) {
+                        Canvas(Modifier.width(displayWidth).aspectRatio(ratio).testTag("ocr-region-image").pointerInput(bitmap) {
                             var start=Offset.Zero
                             var end=Offset.Zero
                             detectDragGestures(onDragStart={start=it; end=it; selected=null},
@@ -221,7 +228,7 @@ private fun OcrRegionSelector(image: File, initial: OcrRegion?, onClose: () -> U
                             }
                         }
                     }
-                } ?: Text("Loading image…")
+                } ?: Text(if (preview == null) "Loading image…" else "Cannot open this image")
             }
         }
     }

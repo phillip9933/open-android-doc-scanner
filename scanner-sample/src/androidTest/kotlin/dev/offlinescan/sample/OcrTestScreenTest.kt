@@ -19,6 +19,25 @@ class OcrTestScreenTest {
     @get:Rule val rules:org.junit.rules.RuleChain=org.junit.rules.RuleChain.outerRule(
         androidx.test.rule.GrantPermissionRule.grant(android.Manifest.permission.CAMERA)).around(compose)
 
+    @Test fun unreadableRegionImageShowsAnErrorAndKeepsSelectionDisabled() {
+        val image = File(compose.activity.cacheDir, "unreadable-region.png")
+        image.writeText("invalid image")
+        try {
+            compose.activity.runOnUiThread {
+                compose.activity.setContent { MaterialTheme { OcrTestScreen(image) {} } }
+            }
+            compose.onNodeWithText("Select text or number region").performScrollTo().performClick()
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText("Cannot open this image").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Use selected region").assertIsNotEnabled()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Select a region").assertDoesNotExist()
+        } finally {
+            image.delete()
+        }
+    }
+
     @Test fun recognizesRenderedPageAndShowsTextAndInspection() {
         val image=File(compose.activity.cacheDir, "ocr-ui-test.png")
         val bitmap=Bitmap.createBitmap(1400,600,Bitmap.Config.ARGB_8888)
@@ -39,8 +58,12 @@ class OcrTestScreenTest {
             compose.onNodeWithText("Highlight recognized words").assertExists()
             compose.onNodeWithText("Inspect image at 100%").performScrollTo().performClick()
             compose.onNodeWithText("100% detail").assertExists()
-            compose.onAllNodesWithText("Close").onLast().performClick()
+            // Both dialogs have a Close button. Their semantics roots have no fixed order.
+            val viewer = isDialog() and hasAnyDescendant(hasText("100% detail"))
+            compose.onNode(hasText("Close") and hasAnyAncestor(viewer)).performClick()
+            compose.onNodeWithText("100% detail").assertDoesNotExist()
             compose.onNodeWithText("Select text or number region").performScrollTo().performClick()
+            compose.onNodeWithText("Select a region").assertExists()
             compose.waitUntil(10000) { compose.onAllNodesWithTag("ocr-region-image").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Use selected region").assertIsNotEnabled()
             compose.onNodeWithTag("ocr-region-image").performTouchInput {

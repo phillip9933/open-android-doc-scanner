@@ -1,12 +1,13 @@
-plugins { id("com.android.library"); kotlin("android"); id("org.jetbrains.kotlin.plugin.compose") }
-android { namespace="dev.offlinescan.ui"; compileSdk=36; ndkVersion="28.2.13676358"
+plugins { id("com.android.library"); id("org.jetbrains.kotlin.plugin.compose") }
+android { namespace="dev.offlinescan.ui"
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    ndkVersion = "28.2.13676358"
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose=true }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget="17" }
 }
 dependencies { api(project(":scanner-core")); implementation(project(":scanner-processing-opencv")); implementation(project(":scanner-camera")); implementation(project(":scanner-export"))
     api(platform(libs.compose.bom)); api("androidx.compose.material3:material3"); implementation("androidx.compose.ui:ui"); implementation("androidx.compose.foundation:foundation")

@@ -44,7 +44,8 @@ class OcrFilesTest {
         assertFalse(target.exists())
     }
     @Test fun directoriesAreNotAccepted() = scenario { source, target ->
-        assertFailsWith<IllegalArgumentException> { OcrFiles.copyVerified(source.parentFile, target, 100, null, NeverCancelled) }
+        val directory = assertNotNull(source.parentFile)
+        assertFailsWith<IllegalArgumentException> { OcrFiles.copyVerified(directory, target, 100, null, NeverCancelled) }
         assertFalse(target.exists())
     }
 }

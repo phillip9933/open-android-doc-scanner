@@ -2,6 +2,22 @@
 
 No host repositories or accounts were modified. Examples express the boundary only; host APIs and acceptance must be checked in their actual repositories.
 
+## Host build requirements
+
+The published Scanner SDK 1.2.0 supports compile SDK 36. The Compose UI on this branch uses Compose BOM 2026.11.01. Apps that use this UI need compile SDK 37.1 or later. Android lists [Android Gradle Plugin 9.3.1 as the minimum for SDK 37.1](https://developer.android.com/build/releases/about-agp#api-level-support). The sample and test apps use that plugin with Gradle 9.5.0 and Kotlin 2.4.21.
+
+Install Android SDK Platform 37.1 and Build Tools 36.0.0. Set the compile SDK in the app module.
+
+```kotlin
+android {
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+}
+```
+
+You can keep the current target SDK. The minimum Android version for the scanner is still API 26. Android Gradle Plugin 9 uses built-in Kotlin. See the [Kotlin migration guide](https://developer.android.com/build/migrate-to-built-in-kotlin) before you update an existing app.
+
 ## Source integration
 
 Include the scanner modules in the host build (or consume the generated local Maven repository described in RELEASE.md). Depend on `scanner-ui-compose` for the complete flow. For custom UI depend on core, processing and export only; none requires host accounts, wallet models or networking.

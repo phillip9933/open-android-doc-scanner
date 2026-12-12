@@ -14,37 +14,35 @@
       "name": "libandroidx.graphics.path.so",
       "notice_evidence": [
         {
-          "apk_entry": "assets/offline-scanner-notices/Android-NDK-NOTICE.toolchain.txt",
-          "basis": "POM Apache-2.0 declaration and full packaged Apache license text",
-          "entry": "assets/offline-scanner-notices/Android-NDK-NOTICE.toolchain.txt",
-          "is_full_apache_text": true,
-          "sha256": "789714a9076571c580cf531bdcebec776a4d889c12c3c1108adafc6e4338710a",
-          "size_bytes": 799639
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
+          "entry": "META-INF/androidx/graphics/graphics-path/LICENSE.txt",
+          "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+          "size_bytes": 10175
         }
       ],
       "notice_status": "evidence_collected",
       "packaged_identity": {
-        "gnu_build_id": "a7846ae06d6bf6cf63fa7c5e056b5de493c71567",
-        "load_image_sha256": "b1d41ef910697a956ac661f722ddda30a14b78b2026159fd61ccb4a5f296dbb0",
+        "gnu_build_id": "c33e845872712774256354063517b8473a0c4d77",
+        "load_image_sha256": "5b6a25818d06dd9d44132db67bba9e5ece0d881697676d44aca5128e0116b8c2",
         "machine": 183
       },
-      "packaged_sha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
-      "packaged_size_bytes": 10096,
+      "packaged_sha256": "17ee8d0a8f3c2a7b7b2f0b4e1a93c09e4fbdd1c9bfb335fee238c2767c2c03c1",
+      "packaged_size_bytes": 9952,
       "provenance_status": "reconciled",
       "source": {
         "abi": "arm64-v8a",
-        "archive_filename": "graphics-path-1.0.1.aar",
-        "archive_sha256": "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03",
-        "coordinate": "androidx.graphics:graphics-path:1.0.1",
+        "archive_filename": "graphics-path-1.1.0.aar",
+        "archive_sha256": "d031370d45ba4129a175fe9de913328a512b01a3c267e0eaf6b9b759f35842ae",
+        "coordinate": "androidx.graphics:graphics-path:1.1.0",
         "identity": {
-          "gnu_build_id": "a7846ae06d6bf6cf63fa7c5e056b5de493c71567",
-          "load_image_sha256": "b1d41ef910697a956ac661f722ddda30a14b78b2026159fd61ccb4a5f296dbb0",
+          "gnu_build_id": "c33e845872712774256354063517b8473a0c4d77",
+          "load_image_sha256": "5b6a25818d06dd9d44132db67bba9e5ece0d881697676d44aca5128e0116b8c2",
           "machine": 183
         },
         "kind": "resolved_dependency",
         "name": "libandroidx.graphics.path.so",
-        "sha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
-        "size_bytes": 10096,
+        "sha256": "17ee8d0a8f3c2a7b7b2f0b4e1a93c09e4fbdd1c9bfb335fee238c2767c2c03c1",
+        "size_bytes": 9952,
         "source_entry": "jni/arm64-v8a/libandroidx.graphics.path.so"
       }
     },
@@ -692,37 +690,35 @@
       "name": "libandroidx.graphics.path.so",
       "notice_evidence": [
         {
-          "apk_entry": "assets/offline-scanner-notices/Android-NDK-NOTICE.toolchain.txt",
-          "basis": "POM Apache-2.0 declaration and full packaged Apache license text",
-          "entry": "assets/offline-scanner-notices/Android-NDK-NOTICE.toolchain.txt",
-          "is_full_apache_text": true,
-          "sha256": "789714a9076571c580cf531bdcebec776a4d889c12c3c1108adafc6e4338710a",
-          "size_bytes": 799639
+          "apk_entry": "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt",
+          "entry": "META-INF/androidx/graphics/graphics-path/LICENSE.txt",
+          "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+          "size_bytes": 10175
         }
       ],
       "notice_status": "evidence_collected",
       "packaged_identity": {
-        "gnu_build_id": "f3e82b0a78f4c567cca77fe6c132199d806987d1",
-        "load_image_sha256": "5f70422b634d036edd836a3e1a0733c552148ced083c97ecf89045f038ec4d7a",
+        "gnu_build_id": "79aa93fbbae30f7c7fa792b44631392bee11a133",
+        "load_image_sha256": "2494457871dd21d5d17682e92c39c8180768ba7d55dbe9b9a291ac7373b6d7ad",
         "machine": 62
       },
-      "packaged_sha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
-      "packaged_size_bytes": 10760,
+      "packaged_sha256": "c48fe70862aae15ba6fdb173d31a0285b3ae7ae2588f5d724f8d502a2208364c",
+      "packaged_size_bytes": 10104,
       "provenance_status": "reconciled",
       "source": {
         "abi": "x86_64",
-        "archive_filename": "graphics-path-1.0.1.aar",
-        "archive_sha256": "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03",
-        "coordinate": "androidx.graphics:graphics-path:1.0.1",
+        "archive_filename": "graphics-path-1.1.0.aar",
+        "archive_sha256": "d031370d45ba4129a175fe9de913328a512b01a3c267e0eaf6b9b759f35842ae",
+        "coordinate": "androidx.graphics:graphics-path:1.1.0",
         "identity": {
-          "gnu_build_id": "f3e82b0a78f4c567cca77fe6c132199d806987d1",
-          "load_image_sha256": "5f70422b634d036edd836a3e1a0733c552148ced083c97ecf89045f038ec4d7a",
+          "gnu_build_id": "79aa93fbbae30f7c7fa792b44631392bee11a133",
+          "load_image_sha256": "2494457871dd21d5d17682e92c39c8180768ba7d55dbe9b9a291ac7373b6d7ad",
           "machine": 62
         },
         "kind": "resolved_dependency",
         "name": "libandroidx.graphics.path.so",
-        "sha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
-        "size_bytes": 10760,
+        "sha256": "c48fe70862aae15ba6fdb173d31a0285b3ae7ae2588f5d724f8d502a2208364c",
+        "size_bytes": 10104,
         "source_entry": "jni/x86_64/libandroidx.graphics.path.so"
       }
     },
@@ -1431,14 +1427,14 @@
     ],
     "usage": "historical_inspection_only_not_final_runtime"
   },
-  "inspected_apk_sha256": "1588927fb6d2a4e25f9fd5c6bcaa3f68480eea121392178fa76ee69dd426658e",
+  "inspected_apk_sha256": "a8b131b52890eb40c531822e9a4c977069ff0d42647260098bcfbabc5b881dc8",
   "license_review_status": "evidence_collected_reconciled",
   "mapping_gaps": [],
   "native_build": {
     "android_api": 26,
     "ndk_version": "28.2.13676358",
     "path": "evidence/native-build-manifest.json",
-    "runtime_artifacts_sha256": "8b13a2688e627aca20a76b07024af221d1a820f675f8dc626b367e6969966f9d",
+    "runtime_artifacts_sha256": "199e9f7eb47a8287f5e1651abf94614532694a0b6a196a6463699a5f9aed807d",
     "sha256": "112002dce280f738bb4bb369d3f374d73d09a4ffa9ec38a245cbbf4adc951749",
     "source_archive_sha256": "fa3faf7581f1fa943c9e670cf57dd6ba1c5b4178f363a188a2c8bff1eb28b7e4",
     "source_url": "https://github.com/opencv/opencv/archive/refs/tags/4.12.0.zip"
