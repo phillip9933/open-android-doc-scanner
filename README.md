@@ -2,7 +2,7 @@
 
 An offline Android SDK for scanning documents, cards and printed photos. Add the Compose scanner to an app, or use the image processing and export modules with your own interface.
 
-<a href="https://github.com/phillip9933/open-android-doc-scanner/releases/tag/v1.1.0"><img src="docs/badges/github-releases.svg" alt="Download Scanner SDK 1.1.0 from GitHub Releases" height="40"></a>
+<a href="https://github.com/phillip9933/open-android-doc-scanner/releases/tag/v1.2.0"><img src="docs/badges/github-releases.svg" alt="Download Scanner SDK 1.2.0 from GitHub Releases" height="40"></a>
 
 **Support:** [Buy me a coffee](https://buymeacoffee.com/phillip9933) · [GitHub Sponsors](https://github.com/sponsors/phillip9933)
 
@@ -23,7 +23,7 @@ See the [scanner design and capture details](docs/design.md).
 
 ## Add the SDK to an app
 
-The SDK supports Android 8.0 (API 26) and later on `arm64-v8a` and `x86_64`. Download the Maven ZIP and `SHA256SUMS` from the [1.1.0 release](https://github.com/phillip9933/open-android-doc-scanner/releases/tag/v1.1.0). In the download directory, run `sha256sum --check SHA256SUMS`. Extract the ZIP and add its `maven` directory to the host’s Gradle repositories. Use version `1.1.0` for all scanner modules. See the [release notes](docs/RELEASE-1.1.0.md) and [integration guide](docs/INTEGRATION.md).
+The SDK supports Android 8.0 (API 26) and later on `arm64-v8a` and `x86_64`. Download the Maven ZIP and `SHA256SUMS` from the [1.2.0 release](https://github.com/phillip9933/open-android-doc-scanner/releases/tag/v1.2.0). In the download directory, run `sha256sum --check SHA256SUMS`. Extract the ZIP and add its `maven` directory to the host’s Gradle repositories. Use version `1.2.0` for all scanner modules. See the [release notes](docs/RELEASE-1.2.0.md) and [integration guide](docs/INTEGRATION.md).
 
 ## Roadmap and work
 
@@ -49,7 +49,7 @@ To run the sample on a test device or emulator, use `./gradlew :scanner-sample:i
 
 ## Optional OCR
 
-Add `dev.offlinescan:scanner-ocr-tesseract:1.1.0` to use offline text recognition. Bundle the approved English and Japanese language files with the host app. The SDK archive includes the OCR engine. The language files for the sample debug build come from the model preparation command above. See [OCR integration and card scanning](docs/OCR.md).
+Add `dev.offlinescan:scanner-ocr-tesseract:1.2.0` to use offline text recognition. Bundle the approved English and Japanese language files with the host app. The SDK archive includes the OCR engine. The language files for the sample debug build come from the model preparation command above. See [OCR integration and card scanning](docs/OCR.md).
 
 ## Ready-made flow
 

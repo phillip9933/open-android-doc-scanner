@@ -16,8 +16,6 @@ The existing `onStill` method runs the edge detector only after an AI miss. The 
 
 ## Camera permissions
 
-These defaults apply to the source build. The published Scanner SDK 1.1.0 uses earlier dependencies.
-
 The scanner adds no `INTERNET` or `ACCESS_NETWORK_STATE` permission. No manifest override is necessary. Your app keeps the permissions it declares for other features.
 
 The scanner uses CameraX 1.7.0 for still images. It excludes the video recording dependency that brings in Media3. If your app records video, declare its video dependencies directly and check the merged app manifest.
@@ -26,7 +24,7 @@ Gradle module metadata pins ONNX Runtime Android to 1.28.0. This Android build h
 
 ## Optimized Android builds
 
-The current source build packages R8 consumer rules with the processing and optional OCR libraries. These preserve the Java names used by OpenCV, ONNX Runtime, Tesseract and Leptonica. The ONNX Runtime rule covers the entire `ai.onnxruntime` package, including classes used by other features in the host app.
+Scanner SDK 1.2.0 packages R8 consumer rules with the processing and optional OCR libraries. These preserve the Java names used by OpenCV, ONNX Runtime, Tesseract and Leptonica. The ONNX Runtime rule covers the entire `ai.onnxruntime` package, including classes used by other features in the host app.
 
 Test a minified build of your app on each supported ABI. Open the scanner, detect a page with both detectors and, if you ship OCR, recognize text with your bundled models. The SDK verification host checks native startup without bundling language data.
 
@@ -76,7 +74,7 @@ These examples have not been integrated or accepted in OpenCloud or Kura. No hos
 
 ## Output detail and sample diagnostics
 
-Update all scanner modules together and recompile the host. See the [1.1.0 upgrade notes](RELEASE-1.1.0.md). Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
+Update all scanner modules together and recompile the host. See the [1.2.0 upgrade notes](RELEASE-1.2.0.md). Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
 
 `includeDiagnostics` defaults to false on ScannerFlow/AndroidExporter. Enabling it retains original copies and rendered JPEG pages in the committed output, exposed as `ScanOutput.diagnostics`; hosts must delete these with the rest of their owned output. The sample enables it for testing and provides sharing, dimensions and 100% viewing. Its Pictures/Download export and last-result reopening are sample features, not automatic SDK host behavior.
 
