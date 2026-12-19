@@ -11,7 +11,7 @@ android { namespace="dev.offlinescan.ui"
 }
 dependencies { api(project(":scanner-core")); implementation(project(":scanner-processing-opencv")); implementation(project(":scanner-camera")); implementation(project(":scanner-export"))
     api(platform(libs.compose.bom)); api("androidx.compose.material3:material3"); implementation("androidx.compose.ui:ui"); implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.activity:activity-compose:1.10.1"); implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7"); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1") }
+    implementation("androidx.activity:activity-compose:1.10.1"); implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7"); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0") }
 dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
