@@ -7,10 +7,9 @@ import java.io.File
 
 /** Transform decoded pixels to the upright coordinate system used for detection and editing. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-fun uprightExifMatrix(source: File): Matrix {
-    val exif = ExifInterface(source)
-    return Matrix().apply {
-        if (exif.isFlipped) postScale(-1f, 1f)
-        postRotate(exif.rotationDegrees.toFloat())
-    }
+fun uprightExifMatrix(source: File): Matrix = ExifInterface(source).uprightMatrix()
+
+internal fun ExifInterface.uprightMatrix(): Matrix = Matrix().also { matrix ->
+    if (isFlipped) matrix.postScale(-1f, 1f)
+    matrix.postRotate(rotationDegrees.toFloat())
 }

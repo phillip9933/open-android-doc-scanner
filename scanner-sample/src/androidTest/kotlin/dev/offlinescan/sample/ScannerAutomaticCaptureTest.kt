@@ -25,6 +25,8 @@ import dev.offlinescan.processing.OpenCvProcessor
 import java.io.File
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -185,6 +187,31 @@ class ScannerAutomaticCaptureTest {
         } finally { dispose(harness) }
     }
 
+    @Test fun cancelledStillCheckRejectsOnceAndReleasesTheShutter() {
+        val harness = mount(rejectStills = false, cancelFirstCheck = true)
+        val first = File(harness.directory, "cancelled.jpg")
+        val retry = File(harness.directory, "retry.jpg")
+        val rejected = AtomicInteger()
+        val saved = AtomicReference<File?>()
+        try {
+            awaitReady(harness)
+            compose.runOnUiThread {
+                requireNotNull(harness.camera.get()).capture(first, true,
+                    { rejected.incrementAndGet() }, { saved.set(it) })
+            }
+            compose.waitUntil(15_000) { rejected.get() > 0 || saved.get() != null || harness.errors.isNotEmpty() }
+            assertEquals(1, rejected.get())
+            assertNull(saved.get())
+            assertOnly(harness.directory)
+            compose.runOnUiThread { requireNotNull(harness.camera.get()).capture(retry) { saved.set(it) } }
+            compose.waitUntil(15_000) { saved.get() != null || harness.errors.isNotEmpty() }
+            assertTrue("Camera errors: ${harness.errors}", harness.errors.isEmpty())
+            assertEquals(retry, saved.get())
+            assertEquals(1, rejected.get())
+            assertOnly(harness.directory, retry)
+        } finally { dispose(harness) }
+    }
+
     @Test fun manualQualityChecksFollowTheModeAtShutterTime() {
         val harness = mount(rejectStills = false)
         try {
@@ -203,7 +230,8 @@ class ScannerAutomaticCaptureTest {
         } finally { dispose(harness) }
     }
 
-    private fun mount(rejectStills:Boolean):Harness {
+    private fun mount(rejectStills: Boolean, cancelFirstCheck: Boolean = false): Harness {
+        val cancelCheck = AtomicBoolean(cancelFirstCheck)
         val directory=File(compose.activity.cacheDir,"automatic-camera-${System.nanoTime()}").apply { check(mkdirs()) }
         val harness=Harness(directory)
         compose.runOnUiThread {
@@ -215,6 +243,7 @@ class ScannerAutomaticCaptureTest {
                         onAutoCapture={}, onError={ harness.errors.add(it) },
                         bitmapDetector={ bitmap,cancellation -> processor.measureDetectionBitmap(bitmap,Quad.FULL,.9,cancellation).copy(sceneSignature=fixedScene) },
                         stillDetector={ file,cancellation ->
+                            if (cancelCheck.getAndSet(false)) throw CancellationException("Cancelled still check")
                             val quality=processor.assessQuality(file,Quad.FULL,config,cancellation)
                             harness.originals.add(Original(sha256(file),quality))
                             Detection(if(rejectStills) null else Quad.FULL,if(rejectStills) 0.0 else .9,
