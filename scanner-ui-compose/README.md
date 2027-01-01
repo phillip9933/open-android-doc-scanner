@@ -1,6 +1,8 @@
 # Compose flow
 
-`dev.offlinescan.ui.ScannerFlow(config, outputDirectory, saveDestination, includeDiagnostics, onResult)` supplies one capture/import/edit/page-review session. Place it in MaterialTheme; values should stay stable for that launch. Handle Completed/Cancelled/Failed by leaving the route. Successful outputs stay host-owned; source originals are copied into private cache and discarded on disposal after in-flight processing exits. `includeDiagnostics` defaults to `false`; when enabled, export includes untouched source images and rendered-page companions for inspection, and review labels the bounded preview with its source dimensions.
+`dev.offlinescan.ui.ScannerFlow(config, outputDirectory, saveDestination, includeDiagnostics, onResult)` supplies one capture/import/edit/page-review session. Place it in MaterialTheme and keep the values stable for that launch. Handle Completed/Cancelled/Failed by leaving the route. Successful outputs stay host-owned.
+
+The session keeps captures and private copies of picked images in the app cache. It moves each finished file into its directory without re-encoding it. It leaves the provider's original untouched. Disposal discards the temporary files after processing ends. `includeDiagnostics` defaults to `false`. When enabled, export includes untouched source images and rendered-page companions for inspection, and review labels the bounded preview with its source dimensions.
 
 `saveDestination` is an optional composable slot for a host-provided save-location control. It receives `enabled = false` while processing or exporting. When omitted, the flow retains its default read-only “On this device” destination field. Keep `onResult` last so existing trailing-lambda calls continue to work.
 

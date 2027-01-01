@@ -4,7 +4,6 @@ import dev.offlinescan.core.Detection
 import dev.offlinescan.core.Geometry
 import dev.offlinescan.core.Point
 import dev.offlinescan.core.Quad
-import kotlin.math.abs
 import kotlin.math.hypot
 
 /** Display-only corner smoothing. Never feed its output to capture decisions or source-image edits. */
@@ -46,9 +45,8 @@ class OutlineTracker(private val settings: Settings = Settings()) {
         val discontinuity = prior == null || displayed == null || signature == null || anchor == null ||
             previousViewport != viewportVersion || lastTime == null || nowMs <= lastTime ||
             nowMs - lastTime > settings.maximumFrameGapMs ||
-            (prior != null && prior.points.zip(corners.points).any { (a, b) -> hypot(a.x - b.x, a.y - b.y) > settings.maximumCornerStep }) ||
-            (signature != null && anchor != null && (signature.size != anchor.size ||
-                signature.zip(anchor).map { (a, b) -> abs(a - b) }.average() >= settings.sceneChangeDistance))
+            movedTooFar(prior, corners) ||
+            signature.size != anchor.size || signature.sceneDistance(anchor) >= settings.sceneChangeDistance
         val result = if (discontinuity) corners else blend(displayed!!, corners).takeIf { Geometry.valid(it) } ?: corners
         if (discontinuity) sceneAnchor = signature?.toList()
         previousRaw = corners
@@ -60,6 +58,12 @@ class OutlineTracker(private val settings: Settings = Settings()) {
 
     @Synchronized fun reset() {
         previousRaw = null; displayed = null; sceneAnchor = null; previousTime = null; previousViewport = null
+    }
+
+    private fun movedTooFar(previous: Quad, current: Quad): Boolean {
+        val a = previous.points
+        val b = current.points
+        return a.indices.any { hypot(a[it].x - b[it].x, a[it].y - b[it].y) > settings.maximumCornerStep }
     }
 
     private fun blend(previous: Quad, current: Quad): Quad {
