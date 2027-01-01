@@ -2,7 +2,9 @@ package dev.offlinescan.core
 
 import kotlin.test.*
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.util.concurrent.CancellationException
 
 class CoreTest {
     @Test fun validatesConvexNonIntersectingGeometry() {
@@ -54,6 +56,103 @@ class CoreTest {
             }
         } finally { root.deleteRecursively() }
     }
+    @Test fun createdPageKeepsTheWrittenFileAndInspectsItOnce() {
+        val root = Files.createTempDirectory("scanner-page").toFile()
+        try {
+            val inspected = mutableListOf<File>()
+            val checking = object : ImageProcessor by processor {
+                override fun inspect(source: File, config: ScanConfig): Pair<Int, Int> {
+                    inspected.add(source)
+                    return processor.inspect(source, config)
+                }
+            }
+            val staged = File(root, "capture.jpg").apply { writeText("full original") }
+            ScanSession(ScanConfig(mode = ScanMode.PHOTO), root, checking).use { session ->
+                val page = session.createPage { destination ->
+                    assertFalse(destination.exists())
+                    assertEquals(session.directory, destination.parentFile)
+                    Files.move(staged.toPath(), destination.toPath())
+                }
+                assertFalse(staged.exists())
+                assertEquals(listOf(page.original), inspected)
+                assertEquals("full original", page.original.readText())
+                assertEquals(100 to 200, page.width to page.height)
+                assertEquals(Preset.PHOTO, page.edits.preset)
+                assertEquals(listOf(page), session.pages)
+            }
+            assertTrue(root.listFiles()!!.isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun invalidPageFilesAreRejectedBeforeInspection() {
+        val root = Files.createTempDirectory("scanner-invalid").toFile()
+        try {
+            val external = File(root, "external.jpg").apply { writeText("host image") }
+            val unexpected = object : ImageProcessor by processor {
+                override fun inspect(source: File, config: ScanConfig) = error("Invalid file reached inspection")
+            }
+            ScanSession(ScanConfig(), root, unexpected).use { session ->
+                for (length in listOf(0L, ScanSession.MAX_INPUT_BYTES + 1)) {
+                    assertFailsWith<ScanException> {
+                        session.createPage { file -> RandomAccessFile(file, "rw").use { it.setLength(length) } }
+                    }
+                }
+                assertFailsWith<ScanException> {
+                    session.createPage { Files.createSymbolicLink(it.toPath(), external.toPath()) }
+                }
+                assertTrue(session.directory.listFiles()!!.isEmpty())
+                assertTrue(session.pages.isEmpty())
+                assertEquals("host image", external.readText())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun cancelledWriteAndFailedInspectionDiscardOnlyTheNewFile() {
+        val root = Files.createTempDirectory("scanner-rollback").toFile()
+        try {
+            val rejecting = object : ImageProcessor by processor {
+                override fun inspect(source: File, config: ScanConfig): Pair<Int, Int> {
+                    if (source.readText() == "bad") throw ScanException(ScanError(ErrorCode.INVALID_IMAGE, "bad"))
+                    return processor.inspect(source, config)
+                }
+            }
+            ScanSession(ScanConfig(), root, rejecting).use { session ->
+                val first = session.createPage { it.writeText("good") }
+                assertFailsWith<CancellationException> {
+                    session.createPage { it.writeText("partial"); throw CancellationException() }
+                }
+                assertFailsWith<ScanException> { session.createPage { it.writeText("bad") } }
+                assertEquals(listOf(first.original), session.directory.listFiles()!!.toList())
+                assertEquals(listOf(first), session.pages)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun writerCannotOverfillOrReopenASession() {
+        val root = Files.createTempDirectory("scanner-limit").toFile()
+        try {
+            val session = ScanSession(ScanConfig(maxPages = 1), root, processor)
+            session.use {
+                assertFailsWith<ScanException> {
+                    session.createPage { file ->
+                        file.writeText("outer")
+                        session.createPage { it.writeText("inner") }
+                    }
+                }
+                assertEquals("inner", session.pages.single().original.readText())
+                assertEquals(1, session.directory.listFiles()!!.size)
+                assertFailsWith<ScanException> { session.createPage { fail("Writer ran at capacity") } }
+                session.remove(session.pages.single().id)
+                assertFailsWith<IllegalStateException> {
+                    session.createPage { it.writeText("last"); session.close() }
+                }
+            }
+            assertFailsWith<IllegalStateException> { session.createPage { fail("Writer ran after close") } }
+            assertTrue(session.pages.isEmpty())
+            assertFalse(session.directory.exists())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun modesAndLimitsAreExplicit() {
         assertEquals(Preset.PHOTO,ScanConfig(mode=ScanMode.PHOTO).defaultPreset)
         assertEquals(2,ScanConfig(mode=ScanMode.CARD,cardFrontBack=true).pageLimit)

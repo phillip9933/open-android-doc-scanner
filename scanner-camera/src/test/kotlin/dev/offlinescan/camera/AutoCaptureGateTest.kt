@@ -49,6 +49,169 @@ class AutoCaptureGateTest {
         return gate.observe(detection, start + 900)
     }
 
+    private fun printedPage(dx: Double = 0.0) = frame(dx = dx).copy(documentDetailTiles = 6)
+
+    @Test fun fourSharpFramesAfterAnUncertainFirstReadingCanQualifyOnTheirOwn() {
+        val gate = AutoCaptureGate()
+        assertFalse(gate.observe(printedPage().copy(confidence = 0.77), 0))
+        for (time in 180L..540L step 180) assertFalse(gate.observe(printedPage(), time))
+        assertTrue(gate.observe(printedPage(), 720))
+    }
+
+    @Test fun aNewShiftOnTheFourthFrameCannotTriggerTheEarlyShutter() {
+        val gate = AutoCaptureGate()
+        for (time in 0L..360L step 180) assertFalse(gate.observe(printedPage(), time))
+        assertFalse(gate.observe(printedPage(dx = 0.017), 540))
+        assertFalse(gate.observe(printedPage(dx = 0.034), 720))
+    }
+
+    @Test fun aJumpInTheOppositeDirectionIsNotARepeatOfThePreviousWobble() {
+        val gate = AutoCaptureGate()
+        assertFalse(gate.observe(printedPage(), 0))
+        assertFalse(gate.observe(printedPage(0.017), 180))
+        assertFalse(gate.observe(printedPage(), 360))
+        assertFalse(gate.observe(printedPage(-0.016), 540))
+    }
+
+    private fun afterFirstPage(): AutoCaptureGate = AutoCaptureGate().apply {
+        assertTrue(captureStarted(printedPage().sceneSignature))
+        captureFinished(true)
+    }
+
+    @Test fun nextPageCanProveStabilityWhileTheGateConfirmsTheChange() {
+        val gate = afterFirstPage()
+        val next = printedPage().copy(sceneSignature = List(64) { 0.8 })
+        for (time in 0L..360L step 180) assertFalse(gate.observe(next, time))
+        assertTrue(gate.observe(next, 540))
+        assertTrue(gate.captureStarted())
+        gate.captureFinished(true)
+        for (time in 720L..2520L step 180) assertFalse(gate.observe(next, time))
+    }
+
+    @Test fun earlyEvidenceFromAPageTurnRequiresTheNewPageToStayDistinct() {
+        val gate = afterFirstPage()
+        val next = printedPage().copy(sceneSignature = List(64) { 0.63 })
+        for (time in 0L..400L step 200) assertFalse(gate.observe(next, time))
+        // The lock has just cleared. The frame is close to both pages.
+        assertFalse(gate.observe(printedPage().copy(sceneSignature = List(64) { 0.59 }), 600))
+    }
+
+    @Test fun reusingTheDetectorBufferCannotChangeAnEarlierReservationOrLock() {
+        val gate = AutoCaptureGate()
+        val buffer = MutableList(64) { 0.5 }
+        val page = printedPage().copy(sceneSignature = buffer)
+        for (time in 0L..360L step 180) assertFalse(gate.observe(page, time))
+        assertTrue(gate.observe(page, 540))
+        buffer.fill(0.9)
+        assertTrue(gate.captureStarted())
+        gate.captureFinished(true)
+        for (time in 720L..2340L step 180) assertFalse(gate.observe(printedPage(), time))
+    }
+
+    @Test fun transientPagePauseAndMovingPaperCannotTransferEarlyEvidence() {
+        val next = printedPage().copy(sceneSignature = List(64) { 0.8 })
+        val third = printedPage().copy(sceneSignature = List(64) { 0.2 })
+        for (interrupt in listOf(printedPage(), third, next.copy(corners = null), next.copy(sharpness = 25.0), null)) {
+            val gate = afterFirstPage()
+            assertFalse(gate.observe(next, 0))
+            assertFalse(gate.observe(next, 180))
+            if (interrupt == null) gate.pause() else assertFalse(gate.observe(interrupt, 360))
+            for (time in 540L..900L step 180) assertFalse(gate.observe(next, time))
+            assertTrue(gate.observe(next, 1080))
+        }
+    }
+
+    @Test fun regularWaitAndUnconsumedReservationStillStartAfterSceneChange() {
+        val next = printedPage().copy(sceneSignature = List(64) { 0.8 })
+        val weak = next.copy(sharpness = 95.0)
+        val gate = afterFirstPage()
+        for (time in 0L..1260L step 180) assertFalse(gate.observe(weak, time))
+        assertTrue(gate.observe(weak, 1440))
+        // Do not start the next short hold until the outstanding callback is released.
+        for (time in 1620L..2520L step 180) assertFalse(gate.observe(printedPage(), time))
+        assertTrue(gate.observe(printedPage(), 2700))
+    }
+
+    @Test fun sharpPrintWithSmallHandMovementCapturesOnTheFourthFrameAndLocksOnce() {
+        val gate = AutoCaptureGate()
+        assertFalse(gate.observe(printedPage(-0.006), 0))
+        assertFalse(gate.observe(printedPage(0.006), 180))
+        assertFalse(gate.observe(printedPage(-0.006), 360))
+        assertTrue(gate.observe(printedPage(0.006), 540))
+        assertFalse(gate.observe(printedPage(), 720))
+        assertTrue(gate.captureStarted())
+        gate.captureFinished(true)
+        for (time in 900L..2700L step 180) assertFalse(gate.observe(printedPage(), time))
+    }
+
+    @Test fun shortHoldNeedsFourDistinctRecentFramesAndAtLeastHalfASecond() {
+        val gate = AutoCaptureGate()
+        for (time in listOf(0L, 160, 320)) assertFalse(gate.observe(printedPage(), time))
+        assertTrue(gate.observe(printedPage(), 500))
+        val insufficient = listOf(listOf(0L, 160, 320, 499), listOf(0L, 250, 500),
+            listOf(0L, 180, 180, 360, 540), listOf(0L, 180, 440, 620))
+        for (times in insufficient) {
+            val fresh = AutoCaptureGate()
+            for (time in times) assertFalse("Sequence $times", fresh.observe(printedPage(), time))
+        }
+    }
+
+    @Test fun marginalOrInterruptedEvidenceKeepsTheOriginalHold() {
+        val page = printedPage()
+        val corners = page.corners!!
+        val weaker = listOf(page.copy(sharpness = 119.0), page.copy(confidence = 0.79),
+            page.copy(brightness = 0.96), page.copy(documentDetailTiles = 3),
+            page.copy(documentDetailTiles = null), page.copy(corners = null, confidence = 0.0),
+            page.copy(corners = corners.copy(topLeft = Point(0.14, 0.1))))
+        for (middle in weaker) {
+            val gate = AutoCaptureGate()
+            for (time in 0L..720L step 180) {
+                assertFalse("Short hold with $middle", gate.observe(if (time == 360L) middle else page, time))
+            }
+            if (middle.corners == null) {
+                assertFalse(gate.observe(page, 900))
+                assertTrue(gate.observe(page, 1080))
+            } else assertTrue(gate.observe(page, 900))
+        }
+    }
+
+    @Test fun aDropInDetailOrChangingExposurePreventsEarlyCaptureEvenAboveTheAbsoluteFloor() {
+        val page = printedPage().copy(sharpness = 400.0)
+        for (changed in listOf(page.copy(sharpness = 200.0), page.copy(brightness = 0.7))) {
+            val gate = AutoCaptureGate()
+            for (time in 0L..360L step 180) assertFalse(gate.observe(page, time))
+            assertFalse(gate.observe(changed, 540))
+            assertFalse(gate.observe(page, 720))
+            assertTrue(gate.observe(page, 900))
+        }
+    }
+
+    @Test fun sharpPrintStillRequiresFreshRawEvidenceAfterMotionBlurOrPageChange() {
+        val failures = listOf(printedPage(0.03), printedPage().copy(sharpness = 10.0),
+            printedPage().copy(sceneSignature = List(64) { 0.9 }))
+        for (bad in failures) {
+            val gate = AutoCaptureGate()
+            for (time in 0L..360L step 180) assertFalse(gate.observe(printedPage(), time))
+            assertFalse(gate.observe(bad, 540))
+            for (time in 720L..1080L step 180) assertFalse(gate.observe(printedPage(), time))
+            assertTrue(gate.observe(printedPage(), 1260))
+        }
+        for (step in listOf(0.004, 0.005, 0.007)) {
+            val drifting = AutoCaptureGate()
+            for (i in 0..10) {
+                assertFalse("Drift of $step per frame", drifting.observe(printedPage(dx = step * i), 180L * i))
+            }
+        }
+    }
+
+    @Test fun explicitSettingsKeepTheRequestedHoldEvenForSharpPrint() {
+        for (duration in listOf(900L, 1260L)) {
+            val gate = AutoCaptureGate(AutoCaptureGate.Settings(stableDurationMs = duration))
+            for (time in 0L until duration step 180) assertFalse(gate.observe(printedPage(), time))
+            assertTrue(gate.observe(printedPage(), duration))
+        }
+    }
+
     @Test fun requiresDurationAndLocksDuplicateUntilSceneChanges() {
         val gate = AutoCaptureGate()
         assertTrue(stable(gate, 0))

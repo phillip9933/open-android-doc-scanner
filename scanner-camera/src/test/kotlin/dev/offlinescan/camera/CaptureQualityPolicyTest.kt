@@ -1,9 +1,60 @@
 package dev.offlinescan.camera
 
+import dev.offlinescan.core.Detection
+import dev.offlinescan.core.Point
+import dev.offlinescan.core.Quad
 import org.junit.Assert.*
 import org.junit.Test
 
 class CaptureQualityPolicyTest {
+    private val preview = Detection(Quad.FULL, .9, .6, 150.0, List(64) { .5 }, 7)
+
+    @Test fun reusedDetectorSamplesCannotMakeAnotherPageMatchTheShutterReference() {
+        val buffer = MutableList(64) { .5 }
+        val detection = preview.copy(sceneSignature = buffer)
+        val reference = detection.snapshotScene()
+        buffer.fill(.85)
+        val other = detection.snapshotScene()
+        assertNull(CaptureQualityPolicy.region(other, reference, automatic = true))
+        buffer.fill(.5)
+        assertNull(CaptureQualityPolicy.region(other, reference, automatic = true))
+        assertNotNull(CaptureQualityPolicy.region(detection, reference, automatic = true))
+    }
+
+    @Test fun mismatchedAutomaticPhotoNeedsNoMeasurementAndNextPhotoCanQualify() {
+        val first = preview.copy(documentDetailTiles = null)
+        val moved = Quad(Point(.1,.1), Point(.9,.1), Point(.9,.9), Point(.1,.9))
+        for (unusable in listOf(first.copy(corners = null), first.copy(corners = moved),
+            first.copy(confidence = .59), first.copy(confidence = Double.NaN),
+            first.copy(sceneSignature = List(64) { .8 }), first.copy(sceneSignature = emptyList()))) {
+            assertNull(CaptureQualityPolicy.region(unusable, preview, automatic = true))
+        }
+        assertNull(CaptureQualityPolicy.region(first, null, automatic = true))
+        val second = first.copy(confidence = .60)
+        val region = requireNotNull(CaptureQualityPolicy.region(second, preview, automatic = true))
+        assertEquals(second.corners, region.corners)
+        assertTrue(region.referenceComparable)
+    }
+
+    @Test fun manualBlurCheckOnlyBorrowsPreviewCornersForTheSameScene() {
+        val lost = preview.copy(corners = null, confidence = 0.0, documentDetailTiles = null)
+        val matched = requireNotNull(CaptureQualityPolicy.region(lost, preview, automatic = false))
+        assertTrue(matched.referenceComparable)
+        assertEquals(preview.corners, matched.corners)
+        assertNull(CaptureQualityPolicy.region(lost.copy(sceneSignature = List(64) { .8 }), preview, false))
+        assertNull(CaptureQualityPolicy.region(lost.copy(sceneSignature = emptyList()), preview, false))
+        assertNull(CaptureQualityPolicy.region(lost, null, false))
+    }
+
+    @Test fun manualPhotoWithItsOwnOutlineStillGetsAnAbsoluteBlurCheck() {
+        val other = preview.copy(confidence = .50, sceneSignature = List(64) { .8 })
+        val region = requireNotNull(CaptureQualityPolicy.region(other, preview, automatic = false))
+        assertFalse(region.referenceComparable)
+        assertEquals(other.corners, region.corners)
+        assertTrue(CaptureQualityPolicy.shouldWarnManual(sample(30.0), preview.sharpness, 7, true,
+            region.referenceComparable))
+    }
+
     private fun sample(sharpness: Double = 140.0, brightness: Double = 0.55,
         tiles: Int = 6, sameDocument: Boolean = true) =
         CaptureQualityPolicy.Sample(sharpness, brightness, tiles, sameDocument)

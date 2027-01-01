@@ -3,6 +3,7 @@ package dev.offlinescan.processing
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import dev.offlinescan.core.*
@@ -120,9 +121,7 @@ class OpenCvProcessor : ImageProcessor {
                 } else bitmap
                 val rgba = mats.mat()
                 Utils.bitmapToMat(input, rgba)
-                val rgb = mats.mat()
-                Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-                detectMat(rgb, mats, checked, prediction)
+                detectMat(rgba, mats, checked, prediction)
             } finally { reduced?.takeIf { it !== bitmap }?.recycle() }
         }
     }
@@ -203,7 +202,19 @@ class OpenCvProcessor : ImageProcessor {
 
     private data class Metadata(val width: Int, val height: Int, val orientation: Int, val mimeType: String?)
 
-    private fun metadata(file: File, config: ScanConfig): Metadata {
+    /** Rotation can swap the dimensions but leaves the longest edge unchanged. */
+    internal fun inspectForDetection(file: File, config: ScanConfig): Pair<Int, Matrix> =
+        readHeader(file, config) { bounds, exif ->
+            maxOf(bounds.outWidth, bounds.outHeight) to exif.uprightMatrix()
+        }
+
+    private fun metadata(file: File, config: ScanConfig): Metadata =
+        readHeader(file, config) { bounds, exif ->
+            val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            Metadata(bounds.outWidth, bounds.outHeight, if (orientation in 1..8) orientation else 1, bounds.outMimeType)
+        }
+
+    private inline fun <T> readHeader(file: File, config: ScanConfig, read: (BitmapFactory.Options, ExifInterface) -> T): T {
         if (!file.isFile || !file.canRead()) fail(ErrorCode.INVALID_IMAGE, "Image cannot be read")
         if (file.length() > 128L * 1024 * 1024) fail(ErrorCode.RESOURCE_LIMIT, "Encoded image exceeds 128 MB")
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -212,10 +223,9 @@ class OpenCvProcessor : ImageProcessor {
         val h = options.outHeight
         if (w < 2 || h < 2) fail(ErrorCode.INVALID_IMAGE, "Unsupported or damaged image")
         if (w.toLong() * h > config.maxInputPixels || maxOf(w, h) > 100_000) fail(ErrorCode.RESOURCE_LIMIT, "Image exceeds the configured input pixel limit")
-        val orientation = try {
-            ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        return try {
+            read(options, ExifInterface(file))
         } catch (e: IOException) { fail(ErrorCode.INVALID_IMAGE, "Image metadata cannot be read", e) }
-        return Metadata(w, h, if (orientation in 1..8) orientation else 1, options.outMimeType)
     }
 
     /** Both dimensions and pixel count are bounded using metadata BEFORE pixel decoding. */
@@ -503,8 +513,10 @@ class OpenCvProcessor : ImageProcessor {
         field.put(0, 0, pixels)
     }
 
-    private fun detectMat(rgb: Mat, mats: Mats, cancellation: Cancellation, prediction: Pair<Quad?, Double>? = null): Detection {
-        val gray = mats.mat(); Imgproc.cvtColor(rgb, gray, Imgproc.COLOR_RGB2GRAY)
+    // Decoded files supply RGB. Bitmap frames can keep their fourth channel throughout detection.
+    private fun detectMat(image: Mat, mats: Mats, cancellation: Cancellation, prediction: Pair<Quad?, Double>? = null): Detection {
+        val gray = mats.mat()
+        Imgproc.cvtColor(image, gray, if (image.channels() == 4) Imgproc.COLOR_RGBA2GRAY else Imgproc.COLOR_RGB2GRAY)
         val signature = mats.mat(); Imgproc.resize(gray, signature, Size(8.0, 8.0), 0.0, 0.0, Imgproc.INTER_AREA)
         val pixels = ByteArray(64); signature.get(0, 0, pixels)
         val scene = pixels.map { (it.toInt() and 255) / 255.0 }
@@ -547,19 +559,23 @@ class OpenCvProcessor : ImageProcessor {
                 OutlinePass.EDGES -> Imgproc.Canny(blurred, edges, 35.0, 110.0)
                 OutlinePass.FAINT_EDGES -> Imgproc.Canny(blurred, edges, 6.0, 20.0)
                 OutlinePass.SATURATION -> {
-                    val hsv=mats.mat(); val saturation=mats.mat(); val smooth=mats.mat()
-                    Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
-                    Core.extractChannel(hsv,saturation,1)
+                    val hsv = mats.mat()
+                    val saturation = mats.mat()
+                    // OpenCV accepts both RGB and RGBA here and ignores alpha.
+                    Imgproc.cvtColor(image, hsv, Imgproc.COLOR_RGB2HSV)
+                    Core.extractChannel(hsv, saturation, 1)
+                    hsv.release()
                     // A channel with this little range cannot pass sideEvidence.
                     val range = Core.minMaxLoc(saturation)
                     if (range.maxVal - range.minVal < MIN_SIDE_CONTRAST) continue
                     evidence=ByteArray(gray.rows()*gray.cols()).also {saturation.get(0,0,it)}
+                    val smooth = mats.mat()
                     Imgproc.GaussianBlur(saturation,smooth,Size(5.0,5.0),0.0)
                     Imgproc.Canny(smooth,edges,12.0,40.0)
                 }
                 OutlinePass.COLOR_PANEL -> {
                     if (panel == null) continue
-                    val channel = panelColorChannel(rgb, panel, mats) ?: continue
+                    val channel = panelColorChannel(image, panel, mats) ?: continue
                     evidence = ByteArray(luminance.size).also { channel.get(0, 0, it) }
                     Imgproc.GaussianBlur(channel, channel, Size(5.0, 5.0), 0.0)
                     Imgproc.threshold(channel, edges, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
@@ -567,7 +583,7 @@ class OpenCvProcessor : ImageProcessor {
                 OutlinePass.COLOR_BACKDROP -> {
                     if (panel == null) continue
                     if (recoveredPanel) break
-                    val (distance, threshold) = backdropDifference(rgb, mats) ?: break
+                    val (distance, threshold) = backdropDifference(image, mats) ?: break
                     evidence = ByteArray(luminance.size).also { distance.get(0, 0, it) }
                     Imgproc.GaussianBlur(distance, distance, Size(5.0, 5.0), 0.0)
                     Imgproc.threshold(distance, edges, threshold, 255.0, Imgproc.THRESH_BINARY)
@@ -744,7 +760,7 @@ class OpenCvProcessor : ImageProcessor {
     /** Project RGB onto the dominant color difference inside a potential printed panel.
      * A lighter stock of the same hue can then form one region with that panel.
      */
-    private fun panelColorChannel(rgb: Mat, quad: Quad, mats: Mats): Mat? {
+    private fun panelColorChannel(image: Mat, quad: Quad, mats: Mats): Mat? {
         val corners = quad.points
         val samples = Array(3) { IntArray(9) }
         for (i in 0 until 9) {
@@ -753,45 +769,47 @@ class OpenCvProcessor : ImageProcessor {
             val weights = doubleArrayOf((1-u)*(1-v), u*(1-v), u*v, (1-u)*v)
             val x = corners.indices.sumOf { corners[it].x * weights[it] }
             val y = corners.indices.sumOf { corners[it].y * weights[it] }
-            val pixel = rgb.get((y*(rgb.rows()-1)).roundToInt(), (x*(rgb.cols()-1)).roundToInt())
+            val pixel = image.get((y*(image.rows()-1)).roundToInt(), (x*(image.cols()-1)).roundToInt())
             for (c in 0..2) samples[c][i] = pixel[c].toInt()
         }
         val median = samples.map { it.sort(); it[4] }
         val high = median.indices.maxBy { median[it] }
         val low = median.indices.minBy { median[it] }
         if (median[high] - median[low] < 28) return null
-        val weights = FloatArray(4)
-        weights[high] = 0.5f
-        weights[low] = -0.5f
-        weights[3] = 128f
-        val transform = mats.keep(Mat(1, 4, CvType.CV_32F))
-        transform.put(0, 0, weights)
-        return mats.mat().also { Core.transform(rgb, it, transform) }
+        val projection = mats.mat()
+        val lower = mats.mat()
+        Core.extractChannel(image, projection, high)
+        Core.extractChannel(image, lower, low)
+        Core.addWeighted(projection, 0.5, lower, -0.5, 128.0, projection)
+        lower.release()
+        return projection
     }
 
     /** A dark and a light panel can straddle the desk brightness while both differ from
      * the desk's color. Use the frame perimeter only when it gives a consistent background.
      */
-    private fun backdropDifference(rgb: Mat, mats: Mats): Pair<Mat, Double>? {
+    private fun backdropDifference(image: Mat, mats: Mats): Pair<Mat, Double>? {
         val thumbnail = mats.mat()
-        Imgproc.resize(rgb, thumbnail, Size(32.0, 32.0), 0.0, 0.0, Imgproc.INTER_AREA)
-        val pixels = ByteArray(32*32*3)
+        Imgproc.resize(image, thumbnail, Size(32.0, 32.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        val channels = thumbnail.channels()
+        val pixels = ByteArray(32*32*channels)
         thumbnail.get(0, 0, pixels)
         val border = (1..30).flatMap { i -> listOf(32+i, 30*32+i, i*32+1, i*32+30) }
-        fun value(index: Int, channel: Int) = pixels[3*index+channel].toInt() and 255
+        fun value(index: Int, channel: Int) = pixels[channels*index+channel].toInt() and 255
         val center = IntArray(3) { c -> border.map { value(it,c) }.sorted()[border.size/2] }
         val spread = border.map { i -> (0..2).maxOf { c -> abs(value(i,c)-center[c]) } }.sorted()
         val deviation = spread[spread.size*9/10]
         if (deviation > 24) return null
-        val difference = mats.mat()
-        Core.absdiff(rgb, Scalar(center[0].toDouble(), center[1].toDouble(), center[2].toDouble()), difference)
+        // Accumulate only the three color distances, one plane at a time.
         val distance = mats.mat()
         val channel = mats.mat()
-        Core.extractChannel(difference, distance, 0)
-        for (c in 1..2) {
-            Core.extractChannel(difference, channel, c)
-            Core.max(distance, channel, distance)
+        for (c in 0..2) {
+            val plane = if (c == 0) distance else channel
+            Core.extractChannel(image, plane, c)
+            Core.absdiff(plane, Scalar(center[c].toDouble()), plane)
+            if (c > 0) Core.max(distance, plane, distance)
         }
+        channel.release()
         return distance to maxOf(8.0, deviation + 6.0)
     }
 

@@ -65,6 +65,35 @@ class OpenCvProcessorTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun bitmapAndLosslessFileGiveTheSameDetectionOnColoredPages() {
+        val bitmap = Bitmap.createBitmap(641, 479, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            val paint = Paint()
+            fun compare(name: String) {
+                val file = File(directory, "$name.png")
+                file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                val expected = processor.detect(file, ScanConfig(), NeverCancelled)
+                assertNotNull(name, expected.corners)
+                assertEquals(name, expected, processor.detectBitmap(bitmap))
+                assertFalse(bitmap.isRecycled)
+            }
+
+            // The page and desk have equal grayscale brightness. Only color reveals the outline.
+            canvas.drawColor(Color.rgb(76, 76, 76))
+            paint.color = Color.RED
+            canvas.drawRect(80f, 70f, 560f, 410f, paint)
+            compare("saturation")
+
+            canvas.drawColor(Color.rgb(214, 216, 214))
+            paint.color = Color.rgb(174, 202, 220)
+            canvas.drawRect(80f, 70f, 560f, 410f, paint)
+            paint.color = Color.rgb(42, 86, 129)
+            canvas.drawRect(80f, 70f, 210f, 410f, paint)
+            compare("panel")
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun perspectiveAndRotatedDocumentsProduceMeasuredCorners() {
         val fixtures = listOf(
             Quad(Point(.16,.14), Point(.85,.20), Point(.79,.87), Point(.20,.79)),
@@ -101,6 +130,9 @@ class OpenCvProcessorTest {
             val output = File(directory, "upright-$orientation.png")
             val info = processor.inspect(input, ScanConfig())
             assertEquals(if (orientation >= 5) 60 to 80 else 80 to 60, info)
+            val (longestEdge, detectionMatrix) = processor.inspectForDetection(input, ScanConfig())
+            assertEquals(80, longestEdge)
+            assertEquals(uprightExifMatrix(input), detectionMatrix)
             val page = processor.render(input, Edits(), output, ExportFormat.PNG, ScanConfig())
             assertEquals(info, page.width to page.height)
             val image = BitmapFactory.decodeFile(output.absolutePath)!!

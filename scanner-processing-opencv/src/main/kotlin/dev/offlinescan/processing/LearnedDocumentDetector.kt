@@ -87,16 +87,15 @@ class LearnedDocumentDetector(context: Context) : AutoCloseable {
     private inline fun withUpright(source: File, config: ScanConfig, cancellation: Cancellation,
                                    detect: (Bitmap) -> Detection): Detection {
         cancellation.check()
-        val (width, height) = quality.inspect(source, config)
+        val (longestEdge, matrix) = quality.inspectForDetection(source, config)
         var sample = 1
-        while (maxOf(width, height) / sample > 960) sample *= 2
+        while (longestEdge / sample > 960) sample *= 2
         val decoded = BitmapFactory.decodeFile(source.absolutePath, BitmapFactory.Options().apply {
             inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: throw ScanException(ScanError(ErrorCode.INVALID_IMAGE, "Image cannot be decoded"))
         var upright: Bitmap? = null
         try {
             cancellation.check()
-            val matrix = uprightExifMatrix(source)
             upright = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
             return detect(upright)
         } finally {
