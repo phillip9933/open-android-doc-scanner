@@ -92,5 +92,5 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           unzip -p "$archive" RELEASE-NOTES.md > release-notes.md
           gh release create "$GITHUB_REF_NAME" "$archive" SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "Scanner SDK $version" --notes-file release-notes.md

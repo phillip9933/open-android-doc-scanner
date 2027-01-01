@@ -2,6 +2,10 @@
 
 No host repositories or accounts were modified. Examples express the boundary only; host APIs and acceptance must be checked in their actual repositories.
 
+## Host build requirements
+
+The sample uses compile SDK 36, Android Gradle Plugin 8.13.2, Gradle 8.13, Kotlin 2.2.20 and Compose BOM 2026.06.01. The minimum Android version is API 26.
+
 ## Source integration
 
 Include the scanner modules in the host build (or consume the generated local Maven repository described in RELEASE.md). Depend on `scanner-ui-compose` for the complete flow. For custom UI depend on core, processing and export only; none requires host accounts, wallet models or networking.
@@ -74,7 +78,7 @@ These examples have not been integrated or accepted in OpenCloud or Kura. No hos
 
 ## Output detail and sample diagnostics
 
-Update all scanner modules together and recompile the host. See the [1.2.0 upgrade notes](RELEASE-1.2.0.md). Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
+Use version `1.2.1` for all scanner modules from this archive. Recompile the host. See `RELEASE-NOTES.md` in the Maven ZIP. Default rendering allows 8192 pixels per edge and 24MP, bounded by the 384MB working estimate; inspect actual output dimensions and warnings. PDF preserves the per-page render budget regardless of document length.
 
 `includeDiagnostics` defaults to false on ScannerFlow/AndroidExporter. Enabling it retains original copies and rendered JPEG pages in the committed output, exposed as `ScanOutput.diagnostics`; hosts must delete these with the rest of their owned output. The sample enables it for testing and provides sharing, dimensions and 100% viewing. Its Pictures/Download export and last-result reopening are sample features, not automatic SDK host behavior.
 

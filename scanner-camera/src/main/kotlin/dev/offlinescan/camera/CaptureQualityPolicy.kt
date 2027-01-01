@@ -1,9 +1,32 @@
 package dev.offlinescan.camera
 
+import dev.offlinescan.core.Detection
+import dev.offlinescan.core.Geometry
+import dev.offlinescan.core.Quad
+
 /** Decision only; values come from the shared, fixed-resolution document-interior metric. */
 internal object CaptureQualityPolicy {
     data class Sample(val sharpness: Double, val brightness: Double, val detailTiles: Int,
         val consistentDocument: Boolean)
+
+    data class Region(val corners: Quad, val referenceComparable: Boolean)
+
+    /** Only measure a region that can affect automatic selection or a manual blur warning. */
+    fun region(still: Detection, reference: Detection?, automatic: Boolean): Region? {
+        val minimumConfidence = if (automatic) 0.60 else 0.50
+        val detected = still.corners?.takeIf { still.confidence >= minimumConfidence && Geometry.valid(it, 0.03) }
+        if (automatic && detected == null) return null
+        val preview = reference?.corners
+        val sameScene = reference != null && still.sceneSignature.sceneDistance(reference.sceneSignature) < 0.12
+        if (detected != null) {
+            val comparable = sameScene && preview != null && Geometry.distance(preview, detected) <= 0.075
+            if (automatic && !comparable) return null
+            return Region(detected, comparable)
+        }
+        // Blur can hide the outline of a manual shot. Only borrow corners from the same scene.
+        if (!sameScene || preview == null || !Geometry.valid(preview, 0.03)) return null
+        return Region(preview, referenceComparable = true)
+    }
 
     fun acceptable(sample: Sample, referenceSharpness: Double, referenceDetailTiles: Int?): Boolean {
         if (!sample.consistentDocument || !sample.sharpness.isFinite() || sample.sharpness < 0.0 || !sample.brightness.isFinite() ||

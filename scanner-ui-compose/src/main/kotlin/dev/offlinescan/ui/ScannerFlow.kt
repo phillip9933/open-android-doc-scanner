@@ -140,12 +140,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val MAX_IMPORT_BYTES = 64L * 1024L * 1024L
-
 private enum class Stage { CAPTURE, CROP, APPEARANCE, REVIEW, SAVE }
 
 /**
- * Camera and import scanning flow. The session owns copied source images in `cacheDir`; leaving
+ * Camera and import scanning flow. The session owns temporary originals in `cacheDir`; leaving
  * this composable closes the session and discards those temporary originals. Exported files are
  * written to [outputDirectory] and returned through [onResult]. Hosts may provide [saveDestination]
  * to replace the default local destination display with their own clickable destination control.
@@ -237,7 +235,14 @@ private fun ScannerSessionFlow(
         stage = editReturn
     }
 
-    fun acceptPage(page: ScanPage) {
+    suspend fun acceptStagedPage(staged: File, stillDetection: Detection? = null) {
+        val operationJob = currentCoroutineContext()[Job]
+        val cancellation = Cancellation { if (operationJob?.isActive != true) throw CancellationException() }
+        val page = sessionLifetime.run {
+            importStagedPage(session, captureConfig, staged, cancellation, stillDetection) { original ->
+                detectStill(original, captureConfig, cancellation, learnedDetector, processor)
+            }
+        }
         val retakeIndex = pendingRetakeIndex
         pages.add(retakeIndex?.coerceIn(0, pages.size) ?: pages.size, page)
         pendingRetakeIndex = null
@@ -285,13 +290,8 @@ private fun ScannerSessionFlow(
                 try {
                     val importFile = File(context.cacheDir, "import-${System.nanoTime()}.img")
                     source = importFile
-                    ProviderTransfers.importImage(context.contentResolver, uri, importFile, MAX_IMPORT_BYTES)
-                    val operationJob = currentCoroutineContext()[Job]
-                    val page = sessionLifetime.run {
-                        importPage(session, processor, captureConfig, importFile,
-                            Cancellation { if (operationJob?.isActive != true) throw CancellationException() }, learnedDetector)
-                    }
-                    acceptPage(page)
+                    ProviderTransfers.importImage(context.contentResolver, uri, importFile, ScanSession.MAX_INPUT_BYTES)
+                    acceptStagedPage(importFile)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (t: Exception) {
@@ -394,18 +394,12 @@ private fun ScannerSessionFlow(
                     onImport = { importLauncher.launch("image/*") },
                     onCapture = { file, stillDetection ->
                         busy = true
-                        activeOperationJob = scope.launch {
+                        activeOperationJob = scope.launchCaptureImport(file) {
                             try {
-                                val operationJob = currentCoroutineContext()[Job]
-                                val page = sessionLifetime.run {
-                                    importPage(session, processor, captureConfig, file,
-                                        Cancellation { if (operationJob?.isActive != true) throw CancellationException() }, learnedDetector, stillDetection)
-                                }
-                                file.delete()
-                                acceptPage(page)
+                                acceptStagedPage(file, stillDetection)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (t: Exception) { error = toScanError(t, ErrorCode.CAMERA) }
-                            finally { file.delete(); busy = false; activeOperationJob = null }
+                            finally { busy = false; activeOperationJob = null }
                         }
                     },
                     onReview = { if (pages.isNotEmpty()) { pendingRetakeIndex = null; stage = Stage.REVIEW } },
@@ -535,24 +529,6 @@ private fun detectStill(file: File, config: ScanConfig, cancellation: Cancellati
             standard.detect(file, config, cancellation)
         }
     } else learned.detectDocument(file, config, cancellation)
-
-private fun importPage(
-    session: ScanSession,
-    processor: ImageProcessor,
-    config: ScanConfig,
-    source: File,
-    cancellation: Cancellation,
-    learnedDetector: LearnedDocumentDetector,
-    stillDetection: Detection? = null
-): ScanPage {
-    val imported = session.`import`(source)
-    val detected = try { if (config.mode == ScanMode.PHOTO) null else stillDetection ?: detectStill(imported.original, config, cancellation, learnedDetector, processor) }
-    catch (cancelled: CancellationException) { session.remove(imported.id); throw cancelled }
-    catch (_: Exception) { null }
-    val corners = detected?.corners
-    return imported.copy(edits = imported.edits.copy(preset=config.defaultPreset,
-        corners=if(corners != null && detected.confidence >= 0.6 && Geometry.valid(corners)) corners else Quad.FULL))
-}
 
 @Composable private fun CaptureStage(context: Context, allowed: Boolean, failed: Boolean, config: ScanConfig,autoCaptureGate:AutoCaptureGate,
     autoCaptureAllowed: Boolean,
